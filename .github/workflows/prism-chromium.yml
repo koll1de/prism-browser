@@ -1,0 +1,116 @@
+name: Prism Chromium (Windows)
+
+# Build the small Rust companion and use a pinned, prebuilt Chromium runtime.
+# This workflow never selects the large CEF source builder.
+on:
+  push:
+    branches: ['prism-playback-fix']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prism-chromium-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  test:
+    name: Interface, filtering and media tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: node --test tests/*.test.cjs
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo test --locked -p shield -p prism-core
+
+  windows:
+    name: Windows x64 playback
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      FULL_PACKAGE: ${{ github.event.repository.private == true || vars.PRISM_CHROMIUM_PUBLIC_ARTIFACT == 'true' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Build Prism and locate the matching interface
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = @(cargo build --locked --release -p prism-core --message-format=json-render-diagnostics |
+            ForEach-Object { $_ | ConvertFrom-Json })
+          if ($LASTEXITCODE) { throw 'Prism compilation failed.' }
+          $core = @($build | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'prism-core' -and $_.executable })
+          if ($core.Count -ne 1) { throw 'Expected one Prism companion executable.' }
+          $script = @($build | Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -ceq $core[0].package_id })
+          if ($script.Count -ne 1) { throw 'Expected one Prism interface build script.' }
+          $file = Get-Item -LiteralPath (Join-Path $script[0].out_dir 'shell.html')
+          if ($file.Length -eq 0) { throw 'Generated Prism interface is empty.' }
+          Copy-Item -LiteralPath $file.FullName -Destination 'target/release/prism-shell.html'
+      - name: Verify the Chromium runtime and package Prism
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/chromium/package.ps1
+      - name: Verify tab animations and local network privacy controls
+        run: ./tools/chromium/Test-Motion.ps1 -Bundle dist/Prism
+      - name: Add pinned media helpers and license notices
+        run: ./tools/media/package.ps1 -Bundle dist/Prism
+      - name: Verify offline download selection, preview and Windows MP4 conversion
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:DENO_NO_UPDATE_CHECK = '1'
+          $env:PRISM_TEST_MEDIA_DIR = (Resolve-Path -LiteralPath 'dist/Prism/media').Path
+          ./dist/Prism/media/deno.exe --version
+          rustc --edition 2024 tools/media/check.rs -o "$env:RUNNER_TEMP/check-dlp.exe"
+          & "$env:RUNNER_TEMP/check-dlp.exe" $env:PRISM_TEST_MEDIA_DIR
+          cargo test --locked --release -p prism-core -- --include-ignored
+      - name: Require in-page H.264 and AAC before the full file arrives
+        timeout-minutes: 4
+        run: ./tools/streaming/Test-Streaming.ps1 -Bundle dist/Prism -ExpectNative -Chromium
+      # On public branches, distribute only Prism and the existing download
+      # helpers. Confirm that the kit recreates the exact tested app on PS 5.1.
+      - name: Prepare the portable kit without Electron
+        if: env.FULL_PACKAGE != 'true'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/chromium/package.ps1 -MakeKit
+      - name: Reassemble and verify the download on Windows PowerShell
+        if: env.FULL_PACKAGE != 'true'
+        shell: powershell
+        run: ./dist/Prism-kit/Prepare-Prism.ps1
+      - name: Retain the verified portable kit
+        if: env.FULL_PACKAGE != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prism-Chromium-kit-windows-x64-${{ github.run_number }}
+          path: dist/Prism-kit
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain the tested Windows package
+        if: env.FULL_PACKAGE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prism-Chromium-windows-x64-${{ github.run_number }}
+          path: dist/Prism
+          if-no-files-found: error
+          retention-days: 1

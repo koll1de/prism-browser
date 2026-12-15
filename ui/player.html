@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Now playing</title>
+<style>
+/* prism-fonts */
+* { box-sizing:border-box; min-width:0 }
+[hidden] { display:none !important }
+html,body { margin:0; width:100%; height:100%; overflow:hidden; background:transparent }
+body {
+  font:400 14px/1.26 "Minecraft","Minecraft Extended",monospace; font-synthesis:none;
+  user-select:none; --ease:cubic-bezier(.2,.8,.2,1); --alpha:1;
+  --ink:#f0f1f5; --muted:#b7bac3; --rail:#abb3c141; --line:#ffffff13;
+  --icon:#1f1f22; --raised:#29292c; --hover:#333337; --shadow:#0008;
+  color:var(--ink)
+}
+body.glass {
+  --icon:rgb(8 9 13 / calc(.76 * var(--alpha)));
+  --raised:rgb(18 21 28 / var(--alpha));
+  --hover:rgb(70 78 94 / var(--alpha));
+  --line:rgb(178 197 231 / calc(.35 * var(--alpha)));
+  --muted:#e0e4ee; --shadow:#000c; --rail:#c2cce077
+}
+body.light {
+  --ink:#11141a; --muted:#19212b; --rail:#15192966; --shadow:#fffb;
+  --icon:rgb(236 242 252 / calc(.55 * var(--alpha)));
+  --raised:rgb(246 249 255 / calc(.86 * var(--alpha)));
+  --hover:rgb(255 255 255 / var(--alpha)); --line:rgb(8 20 41 / calc(.34 * var(--alpha)))
+}
+button,input { border:0; padding:0; background:none; color:inherit; font:inherit; cursor:pointer; margin:0 }
+button {
+  display:grid; place-items:center; touch-action:manipulation; border-radius:9px;
+  transition:background-color .17s,color .17s,transform .24s var(--ease),box-shadow .24s
+}
+button:focus-visible,input:focus-visible { outline:2px solid #87b7f4; outline-offset:0 }
+button:disabled,input:disabled { opacity:.4; cursor:default }
+button:not(:disabled):hover { background-color:var(--hover); color:var(--ink) }
+button:not(:disabled):active { transform:scale(.9) }
+svg { display:block; width:19px; height:19px; fill:currentColor; transition:transform .24s var(--ease) }
+svg.defs { position:absolute; width:0; height:0 }
+.glass button svg { filter:drop-shadow(0 1px 2px var(--shadow)) }
+#player {
+  height:100%; padding:13px 17px 9px; position:relative; isolation:isolate; display:grid;
+  grid-template-rows:56px 1fr; row-gap:6px; border-radius:18px;
+  text-shadow:0 1px 3px var(--shadow); transform-origin:94% 82%
+}
+body:not(.glass) :is(#player,#sources button) { background:#151516; box-shadow:inset 0 0 0 1px #ffffff12 }
+body.glass #player { text-shadow:0 1px 3px var(--shadow),0 1px 7px var(--shadow) }
+@keyframes enter { from { opacity:.2; transform:translateY(7px) scale(.8) } }
+@keyframes lift { from { opacity:0; transform:translateY(4px) } }
+#player.show,#sources.show { animation:enter .32s cubic-bezier(.16,.88,.25,1) }
+#player.show .details,#player.show footer,#player.show #controls button { animation:lift .28s var(--ease) backwards }
+#player.show #controls button:nth-child(2) { animation-delay:.04s }
+#player.show footer,#player.show #controls button:nth-child(3) { animation-delay:.075s }
+header { display:flex; align-items:center; gap:9px }
+#track { display:flex; flex:1; gap:13px; align-items:center; text-align:left; height:100%; border-radius:12px }
+#track:hover { background:transparent }
+#track:active { transform:scale(.975) }
+.cover {
+  display:grid; place-items:center; position:relative; isolation:isolate; flex:none;
+  width:52px; aspect-ratio:1; border-radius:13px;
+  background:var(--icon); box-shadow:inset 0 0 0 1px var(--line); transition:transform .26s var(--ease)
+}
+.cover>img,.cover>.art {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:inherit
+}
+.cover>.art:not([hidden]) { padding:5px }
+.cover>.art.service { padding:13px }
+.cover>img { animation:lift .27s var(--ease) }
+.details { flex:1; display:grid; row-gap:5px; align-items:center; text-shadow:inherit }
+.details>* { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+strong { font-size:16px }
+#artist { color:var(--muted); font-size:13px }
+#track:hover #artist { color:var(--ink) }
+#controls { display:flex; align-items:center; gap:6px; flex:none }
+#controls button { width:32px; height:32px; background:var(--icon); box-shadow:inset 0 0 0 1px var(--line) }
+#controls #play { width:38px; height:38px; border-radius:10px; background:var(--raised) }
+#controls button:hover,#controls #play:hover { background:var(--hover); transform:translateY(-1px) }
+#controls button:active,#controls #play:active { transform:translateY(1px) scale(.92) }
+button:is(#previous,#next,#play):hover svg { transform:scale(1.09) }
+#play svg { width:18px; height:18px }
+footer,#sound,#timing { display:flex; align-items:center }
+footer { white-space:nowrap; gap:9px }
+#timing { flex:1; gap:9px; font-size:12px; font-variant-numeric:tabular-nums }
+#position { color:var(--ink); flex:none }
+#length { color:var(--muted); flex:none }
+#scrub,#level { position:relative; height:26px }
+#scrub { flex:1; --played:0% }
+#scrub::before,#level::before,#fill {
+  position:absolute; top:calc(50% - 1.5px); height:3px; left:0; border-radius:4px; pointer-events:none
+}
+#scrub::before { content:""; right:0; background:var(--rail) }
+#fill { width:var(--played); background:var(--ink) }
+#scrub:has(#seek:disabled)::before { top:12px; height:1px }
+#scrub:has(#seek:disabled) #fill { display:none }
+#seek,#volume { appearance:none; border:0; height:100%; width:100%; position:absolute; inset:0; border-radius:8px }
+#seek::-webkit-slider-thumb,#volume::-webkit-slider-thumb {
+  appearance:none; width:8px; height:8px; border-radius:50%; background:var(--ink);
+  box-shadow:0 0 0 1px #0e12254d,0 1px 3px #080a1559; transition:transform .19s var(--ease)
+}
+#seek:is(:hover,:focus-visible)::-webkit-slider-thumb,#volume:is(:hover,:focus-visible)::-webkit-slider-thumb {
+  transform:scale(1.34)
+}
+#sound { flex:none; gap:3px; margin-left:3px }
+#mute,#collapse { flex:none; width:26px; height:26px; color:var(--ink) }
+#mute svg,#collapse svg { width:17px; height:17px }
+#collapse { color:var(--muted); margin-right:-4px }
+#level { width:59px }
+#level::before {
+  content:""; right:0;
+  background:linear-gradient(to right,var(--ink) var(--volume),var(--rail) var(--volume))
+}
+#volume::-webkit-slider-thumb { width:7px; height:7px; background:var(--ink) }
+#more { padding:0 7px; height:24px; display:flex; flex:none; justify-content:center; gap:4px; font-size:12px;
+  color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); background:var(--icon); border-radius:7px }
+#more:hover { background:var(--hover) }
+#more svg { width:13px; height:13px }
+#more:not([hidden])+#collapse { display:none }
+#sources { display:flex; gap:6px; height:100%; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; transform-origin:94% 82% }
+#sources button { flex:none; width:52px; height:52px; border-radius:13px; scroll-snap-align:start }
+#sources button:focus-visible { outline-offset:-2px }
+#sources .cover { width:44px; border-radius:10px; background:none; box-shadow:none }
+#sources .cover>.art.service { padding:10px }
+#sources .cover[data-number]::after {
+  content:attr(data-number); position:absolute; right:-1px; bottom:-1px;
+  display:grid; place-items:center; min-width:17px; height:17px; padding-inline:3px;
+  box-sizing:border-box; border-radius:6px; background:#e4ebf7; color:#11141a;
+  box-shadow:0 0 0 1px #0e1624aa; font:600 11px/1 system-ui
+}
+#sources .cover.paused::before {
+  content:""; position:absolute; z-index:1; top:1px; left:1px; width:15px; height:15px;
+  border-radius:5px; background:linear-gradient(to right,#fff 2px,transparent 2px 5px,#fff 5px)
+    center / 7px 8px no-repeat #14171f; box-shadow:0 0 0 1px #fff6
+}
+#sources button:hover .cover,#track:hover .cover { transform:translateY(-1px) scale(1.055) }
+@media (max-height:103px) {
+  #player { padding-block:9px 6px; grid-template-rows:48px 1fr; row-gap:4px }
+  .cover { width:46px }
+  .details { row-gap:3px }
+}
+@media (max-width:350px) {
+  #player { padding-inline:12px }
+  header,#track,footer,#timing { gap:7px }
+  .cover { width:46px }
+  .cover>.art.service { padding:10px }
+  #controls { gap:2px }
+  #controls button { width:27px }
+  #controls #play { width:34px; height:34px }
+  strong { font-size:15px }
+  #artist { font-size:12px }
+  #level { width:43px }
+  #sound { gap:1px; margin-left:0 }
+  #more svg { display:none }
+}
+@media (max-width:300px) {
+  #player { padding-inline:10px }
+  #controls { gap:0 }
+  #track,footer { gap:5px }
+  header { gap:11px }
+  #length { display:none }
+  #more { padding:0 6px }
+}
+.still *, .still *::after,.still *::before { animation:none !important; transition:none !important }
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important } }
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="sun" viewBox="0 0 64 64">
+    <path d="M15 36a17.4 17.4 0 1 1 34 0Z M15.7 38h32.6l-1.6 3H17.3Z M19 43h26l-3.4 3H22.4Z M26 48h12q-6 4-12 0"/>
+  </symbol>
+  <symbol id="orbit" viewBox="0 0 64 64">
+    <g transform="rotate(-32 32 32)"><path d="M16 31a16 16 0 0 1 32 0q-16 4-32 0M17 36q15 4 30 0a16 16 0 0 1-30 0"/>
+      <path d="M14 30C-5 38 68 38 50 30" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/></g>
+    <circle cx="19" cy="14" r="2"/><circle cx="50" cy="39" r="1.5"/>
+  </symbol>
+  <symbol id="peaks" viewBox="0 0 64 64">
+    <path d="M9 46 27 16l5 8-13 22h-10m14 0 15-26 16 26H43l-5-9-5 9Z"/>
+  </symbol>
+  <symbol id="record" viewBox="0 0 64 64">
+    <path fill-rule="evenodd" d="M32 12a20 20 0 1 1 0 40 20 20 0 0 1 0-40m0 12a8 8 0 1 0 0 16 8 8 0 0 0 0-16"/>
+    <circle cx="32" cy="32" r="3"/>
+  </symbol>
+  <symbol id="note" viewBox="0 0 24 24"><path d="M10 17V5l10-2v12M10 9l10-2" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" fill="none"/><ellipse cx="7" cy="17" rx="4" ry="3.3"/><ellipse cx="17" cy="15" rx="4" ry="3.3"/></symbol>
+  <symbol id="youtube" viewBox="0 0 24 24"><path d="M7 4 21 12 7 20Z"/></symbol>
+  <symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18H5a4.5 4.5 0 0 1-.6-9A7 7 0 0 1 18 10a4 4 0 1 1 1 8Z"/></symbol>
+  <symbol id="spotify" viewBox="0 0 24 24"><path d="M2 7q11-4 20 1M4 12q9-3 16 1M6 17q7-2 12 1" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" fill="none"/></symbol>
+  <symbol id="play-icon" viewBox="0 0 24 24"><path d="M6 3.8Q6 2 7.6 3L21 11Q22.5 12 21 13L7.6 21Q6 22 6 20.2Z"/></symbol>
+  <symbol id="pause-icon" viewBox="0 0 24 24"><rect x="5" y="3" width="5" height="18" rx="1.5"/><rect x="14" y="3" width="5" height="18" rx="1.5"/></symbol>
+  <symbol id="prev-icon" viewBox="0 0 24 24"><path d="M12 5v6L22 5v14l-10-6v6L1 12Z"/></symbol>
+  <symbol id="next-icon" viewBox="0 0 24 24"><path d="M12 5v6L2 5v14l10-6v6l11-7Z"/></symbol>
+  <symbol id="back10" viewBox="0 0 24 24"><path d="M3 4v5h5M3 9a9 9 0 1 1 .5 7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/><path d="M8 11l1.5-1v6m4-6q-1 0-1 3t1 3h1q1 0 1-3t-1-3z" fill="none" stroke="currentColor" stroke-width="1.25"/></symbol>
+  <symbol id="ahead10" viewBox="0 0 24 24"><path d="M21 4v5h-5m5 0a9 9 0 1 0-.5 7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/><path d="M8 11l1.5-1v6m4-6q-1 0-1 3t1 3h1q1 0 1-3t-1-3z" fill="none" stroke="currentColor" stroke-width="1.25"/></symbol>
+  <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="stack" viewBox="0 0 20 20"><path d="M6 3h10v10H6zM3 7v9h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="jump" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+</defs></svg>
+<template id="tile">
+  <span class="cover" aria-hidden="true">
+    <svg class="art"><use href="#record"/></svg><img alt="" hidden>
+  </span>
+</template>
+<div id="sources" role="group" aria-label="Media tabs" hidden></div>
+<section id="player" aria-label="Now playing" hidden>
+  <header>
+    <button id="track"><span class="details"><strong id="title" dir="auto"></strong><span id="artist" dir="auto"></span></span></button>
+    <div id="controls">
+      <button id="previous"><svg aria-hidden="true"><use href="#prev-icon"/></svg></button>
+      <button id="play"><svg aria-hidden="true"><use href="#pause-icon"/></svg></button>
+      <button id="next"><svg aria-hidden="true"><use href="#next-icon"/></svg></button>
+    </div>
+  </header>
+  <footer>
+    <div id="timing">
+      <span id="position"></span>
+      <div id="scrub">
+        <span id="fill" aria-hidden="true"></span>
+        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+      </div>
+      <span id="length"></span>
+    </div>
+    <div id="sound"><button id="mute"><svg aria-hidden="true"><use href="#speaker"/></svg></button>
+      <div id="level"><input id="volume" type="range" min="0" max="100" aria-label="Volume"></div>
+    </div>
+    <button id="more" hidden><svg aria-hidden="true"><use href="#stack"/></svg><span id="count"></span></button>
+    <button id="collapse" aria-label="Minimize player" title="Minimize player"><svg aria-hidden="true"><use href="#down"/></svg></button>
+  </footer>
+</section>
+</body>
+</html>

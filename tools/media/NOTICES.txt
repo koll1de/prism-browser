@@ -1,0 +1,29 @@
+Prism media tools for Windows x64
+
+Prism runs the following unmodified programs as separate processes. Their
+licenses and additional notices are included in the licenses directory.
+
+yt-dlp 2026.12.06 (yt-dlp.exe)
+The standalone Windows executable is distributed under GPL-3.0-or-later.
+The project source uses the Unlicense. See yt-dlp-THIRD_PARTY_LICENSES.txt
+for the bundled dependencies and FFmpeg-LICENSE.txt for the GNU GPL v3.
+Release and source archive
+https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06
+https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp.tar.gz
+Build scripts
+https://github.com/yt-dlp/yt-dlp/tree/2026.12.06/.github/workflows
+
+FFmpeg 9.1 Essentials (ffmpeg.exe and ffprobe.exe)
+Gyan Doshi's static build is distributed under the GNU GPL v3.
+See FFmpeg-README.txt for the build details and library versions.
+Release, source code and libraries
+https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+https://github.com/FFmpeg/FFmpeg/commit/74e4393595
+https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+https://www.gyan.dev/ffmpeg/builds/#libraries
+
+Deno 2.9.9 (deno.exe)
+MIT license. See Deno-LICENSE.md.
+Release and source code
+https://github.com/denoland/deno/releases/tag/v2.9.9
+https://github.com/denoland/deno/tree/v2.9.9

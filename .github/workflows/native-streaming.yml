@@ -1,0 +1,75 @@
+name: Native streaming (Windows)
+
+# The tag trigger works before this workflow is merged into the default branch.
+# No pushes to ordinary branches, pull requests, or scheduled jobs can start it.
+on:
+  push:
+    tags: ['prism-native-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prism-native-windows
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check remote runner configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require an explicitly configured large Windows runner
+        env:
+          LABEL: ${{ vars.PRISM_CEF_RUNNER }}
+        shell: bash
+        run: |
+          if [[ ! "$LABEL" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$ ]] ||
+             [[ "${LABEL,,}" =~ ^(windows-(latest|202[0-9].*)|self-hosted|windows|x64|ubuntu-.*|macos-.*)$ ]]; then
+            echo "::error::Set PRISM_CEF_RUNNER to the dedicated remote Windows runner label. Standard runners cannot fit Chromium."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node --test tests/*.test.cjs
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked -p shield
+      - run: cargo test --locked -p prism --lib --no-default-features --features dox
+
+  native:
+    needs: check
+    name: Build Chromium and test in-page playback
+    runs-on: ${{ vars.PRISM_CEF_RUNNER || 'prism-cef-unconfigured' }}
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check machine and matching CEF version before source downloads
+        run: ./tools/streaming/Build-Native.ps1 -CheckOnly
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build matching CEF with H.264 and AAC, then link sandboxed Prism
+        run: ./tools/streaming/Build-Native.ps1
+      - name: Add pinned download helpers
+        run: ./tools/media/package.ps1 -Bundle dist/Prism
+      - name: Require actual streaming playback in a fresh Prism profile
+        run: ./tools/streaming/Test-Streaming.ps1 -Bundle dist/Prism -ExpectNative
+      # On a public repository, require an explicit distribution decision.
+      - uses: actions/upload-artifact@v4
+        if: github.event.repository.private == true || vars.PRISM_NATIVE_PUBLIC_ARTIFACT == 'true'
+        with:
+          name: Prism-native-windows-${{ github.run_number }}
+          path: dist/Prism
+          if-no-files-found: error
+          retention-days: 1

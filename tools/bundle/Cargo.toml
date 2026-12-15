@@ -1,0 +1,10 @@
+[package]
+name = "bundle"
+description = "Builds Prism and copies Chromium's files next to it: cargo run -p bundle -- --release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+cef = { version = "=158.1.0", features = ["build-util"] }

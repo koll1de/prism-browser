@@ -1,0 +1,111 @@
+/* The page starts at the bottom of this strip for the entire time it is
+   fullscreen. The site cannot cover or imitate a control in this area. */
+.native #fullBar {
+  position:fixed; z-index:80; inset:0 0 auto; height:36px; display:flex;
+  align-items:center; justify-content:space-between; gap:12px; padding:0 7px 0 14px;
+  background:#000; color:#b8b9c0; font-size:14px; -webkit-app-region:no-drag;
+  user-select:none; box-shadow:inset 0 -1px #ffffff18
+}
+.native #fullSite { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.native #exitFull {
+  display:flex; flex:none; align-items:center; gap:8px; height:28px; padding:0 11px;
+  border-radius:8px; background:#ffffff14; color:white; box-shadow:inset 0 0 0 1px #ffffff22
+}
+.native #exitFull .ui { width:16px; height:16px }
+.native #exitFull:hover { background:#ffffff29 }
+/* Keep transient feedback inside the chrome. A native site view sits on
+   top of ordinary elements below the toolbar. */
+.native :is(#saveVideo,#playTikTok,#saveTrack) { color:#b0d7ff; width:30px; flex:none }
+.native :is(#saveVideo,#playTikTok,#saveTrack):is(:hover,[aria-expanded=true]) { background:#7ab6ff21; color:white }
+.native :is(#saveVideo,#playTikTok,#saveTrack)[aria-busy=true] { animation:mediaPulse .65s ease-in-out infinite alternate }
+.native #tikTokP { padding:16px; background:#1b1d22 }
+.native #tikTokP:not([hidden]) { display:flex; flex-direction:column; gap:12px; animation:clipDown .23s var(--ease) both }
+.native #tikTokP header { display:flex; align-items:center; justify-content:space-between }
+.native #tikTokP :is(h2,p) { margin:0 }
+.native #tikTokVideo { width:100%; min-height:115px; flex:1; object-fit:contain; border-radius:12px; background:#08090b }
+.native #saveOriginal:disabled { opacity:.5 }
+.native #postP { padding:18px; background:#1b1d22 }
+.native #postP[data-prism-dock] { height:auto !important; max-height:var(--dock-h) !important }
+.native #postP header { display:flex; align-items:center; justify-content:space-between }
+.native #postP h2 { margin:0 }
+.native #postP .btn { margin-top:10px }
+.native #postLink { box-sizing:border-box; width:100%; margin-top:8px; padding:11px; color:var(--ink);
+  background:#101115; border:1px solid #ffffff24; border-radius:8px; font:inherit }
+.native #mediaNote {
+  box-sizing:border-box; position:fixed; z-index:40; width:max-content;
+  max-width:min(410px,calc(100vw - 12px)); min-height:34px;
+  padding:7px 12px; color:#f1f3fc; background:#272a31;
+  border:1px solid #ffffff20; border-radius:10px; font:400 15px/18px var(--font);
+  box-shadow:0 6px 24px #0005; pointer-events:none; animation:mediaOut .22s var(--ease)
+}
+.native #snapChoice { padding-block:0 14px; border-bottom:1px solid var(--line) }
+.native #snapChoice .note { margin-top:9px }
+.native #clipP {
+  width:min(340px, calc(100vw - 20px)); padding:18px; font-size:16px;
+  background:linear-gradient(140deg,#23272f,#1a1b1e 74%); color:var(--ink)
+}
+.native #clipP[data-prism-dock] { height:auto !important; max-height:var(--dock-h) !important }
+.native #clipP:not([hidden]) { animation:clipDown .23s var(--ease) both }
+.native #clipP header, .native #clipInfo, .native .clipTicks, .native .clipShortcuts {
+  display:flex; justify-content:space-between; align-items:center; gap:8px
+}
+.native #clipP h2 { margin:0 }
+.native #clipP header { margin-bottom:16px }
+.native #clipInfo { border-top:1px solid var(--line); padding-top:14px; color:var(--soft) }
+.native #clipLength { font-variant-numeric:tabular-nums; color:#b0d7ff; font-weight:400 }
+.native #clipRange { position:relative; height:32px; margin:9px 6px 0 }
+.native #clipTrack {
+  position:absolute; top:14px; left:8px; right:8px; height:4px; border-radius:4px;
+  background:linear-gradient(to right,#494b50 var(--from),#acd4ff var(--from) var(--to),#494b50 var(--to))
+}
+.native #clipRange input {
+  appearance:none; position:absolute; inset:0; width:100%; margin:0; background:none;
+  pointer-events:none; outline:none; height:32px
+}
+.native #clipRange input::-webkit-slider-runnable-track { height:32px; background:none }
+.native #clipRange input::-webkit-slider-thumb {
+  appearance:none; width:16px; height:22px; background:#d7eaff; border-radius:6px;
+  margin-top:5px; box-shadow:0 2px 6px #0007; pointer-events:auto; cursor:ew-resize
+}
+.native #clipRange input:focus-visible::-webkit-slider-thumb { outline:2px solid #8cc4ff; outline-offset:3px }
+/* On a four-hour timeline a minute is barely one pixel. Put the grips
+   on opposite sides of the endpoint so both stay independently usable. */
+.native #rangeFrom::-webkit-slider-thumb { transform:translateX(-8px); border-radius:6px 1px 1px 6px }
+.native #rangeTo::-webkit-slider-thumb { transform:translateX(8px); border-radius:1px 6px 6px 1px }
+.native .clipTicks, .native .clipShortcuts { font-size:14px; color:var(--mute) }
+.native .clipFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:17px }
+.native .clipFields label { color:var(--soft) }
+.native .clipFields input {
+  display:block; box-sizing:border-box; margin-top:6px; width:100%; padding:10px;
+  font:400 16px/1.1 var(--font); font-variant-numeric:tabular-nums; color:var(--ink);
+  background:#101115; border:1px solid #ffffff24; border-radius:8px
+}
+.native .clipFields input:focus { border-color:#a2cdff; outline:none }
+.native .clipShortcuts { margin:10px 0 14px; flex-wrap:wrap }
+.native .clipShortcuts button { font:inherit; color:#b0d7ff; padding:6px 0 }
+.native .clipShortcuts button:hover { text-decoration:underline }
+.native #clipError, .native #filterStatus[data-warning=true] { color:#ffc597 }
+.native #saveClip:disabled { opacity:.45 }
+.native #dlList .download .btn { flex:none }
+.native #dlList .download .clipStatus { color:#b0d7ff }
+@keyframes mediaPulse { to { opacity:.4 } }
+@keyframes mediaOut { from { opacity:0; transform:translateX(12px) } }
+@keyframes clipDown { from { opacity:0; transform:translateY(-13px) } }
+@media (max-width:600px) {
+  .native #mediaNote { right:6px !important; font-size:13px; padding-inline:8px }
+}
+/* Reserve space only while the user expands a player on a small Home. */
+@media (max-height:720px) and (max-width:1320px) {
+  #playerGlass:not([hidden],[data-icons]) ~ #view .center { padding-block:0 128px }
+}
+@media (max-height:560px) {
+  #playerGlass:not([hidden],[data-icons]) ~ #view .timeblock { margin:0 0 10px }
+  #playerGlass:not([hidden],[data-icons]) ~ #view .shortcuts { margin:10px 0 0 }
+}
+@media (max-height:525px) {
+  #playerGlass:not([hidden],[data-icons]) ~ #view #crystal { max-width:62px }
+  #playerGlass:not([hidden],[data-icons]) ~ #view .clock { font-size:40px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .native :is(#clipP,#tikTokP):not([hidden]), .native #mediaNote, .native :is(#saveVideo,#playTikTok,#saveTrack) { animation:none }
+}

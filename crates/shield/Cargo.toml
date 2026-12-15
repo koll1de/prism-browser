@@ -1,0 +1,9 @@
+[package]
+name = "shield"
+description = "Prism's request blocker: ads, trackers and dangerous sites, decided locally."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }

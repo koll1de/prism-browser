@@ -1,0 +1,94 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['prism-native-*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node --test tests/*.test.cjs
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p shield
+      - run: cargo test -p prism --lib --no-default-features --features dox
+
+  windows:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: choco install ninja -y
+      - run: cargo run -p bundle -- --release --out dist/Prism
+      - name: Bundle verified Windows media tools and license notices
+        shell: pwsh
+        run: ./tools/media/package.ps1 -Bundle dist/Prism
+      - name: Check packaged tools and one-minute clip selection offline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:DENO_NO_UPDATE_CHECK = '1'
+          ./dist/Prism/media/deno.exe --version
+          ./dist/Prism/media/ffmpeg.exe -version
+          ./dist/Prism/media/ffprobe.exe -version
+          rustc --edition 2024 tools/media/check.rs -o "$env:RUNNER_TEMP/check-dlp.exe"
+          & "$env:RUNNER_TEMP/check-dlp.exe" (Resolve-Path ./dist/Prism/media).Path
+      - name: Measure stock in-page streaming support
+        shell: pwsh
+        timeout-minutes: 4
+        continue-on-error: true
+        run: ./tools/streaming/Test-Streaming.ps1 -Bundle dist/Prism
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prism-windows
+          path: dist/Prism
+
+  benchmark:
+    name: Launch and RAM (Prism, Brave, Firefox)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/prism-memory-saver')
+    needs: [windows, check]
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prism-windows
+          path: dist/Prism
+      - name: Prepare Brave on the disposable Windows runner
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'BraveBrowserStandaloneSilentSetup.exe'
+          Invoke-WebRequest 'https://github.com/brave/brave-browser/releases/latest/download/BraveBrowserStandaloneSilentSetup.exe' -OutFile $setup
+          $sig = Get-AuthenticodeSignature -LiteralPath $setup
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Brave Software, Inc.') {
+            throw 'Unexpected Brave installer signature'
+          }
+          $proc = Start-Process -FilePath $setup -PassThru -Wait -WindowStyle Hidden
+          if ($proc.ExitCode -ne 0) { throw "Brave installer returned $($proc.ExitCode)" }
+      - name: Measure one local tab in three clean profiles per browser
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/benchmark/Measure-Prism.ps1 -Run -Ci -PrismExe ./dist/Prism/prism.exe -Rounds 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prism-benchmark
+          path: ${{ runner.temp }}/prism-benchmark.json
+          if-no-files-found: error

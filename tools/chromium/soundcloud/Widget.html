@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-@nonce@' https://w.soundcloud.com/player/api.js; frame-src https://w.soundcloud.com/player/; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>SoundCloud</title>
+<style>
+  * { box-sizing:border-box }
+  html,body { margin:0; height:100%; overflow:hidden; background:transparent; color:#f5f6fb; font:12px 'Segoe UI', sans-serif }
+  main { display:flex; flex-direction:column; height:100%; background:#15161a; border-radius:15px; overflow:hidden; border:1px solid #87889766 }
+  header { display:flex; align-items:center; height:30px; padding:0 6px 0 12px; flex:none; background:linear-gradient(112deg,#302925,#18191e 46%,#212937); font-weight:600 }
+  header span { margin-right:auto }
+  button { color:inherit; font:18px/1 'Segoe UI',sans-serif; border:none; background:transparent; width:26px; height:24px; border-radius:7px; cursor:pointer }
+  button:hover { background:#ffffff24 }
+  button:focus-visible { outline:1px solid #91c6ff }
+  iframe { width:100%; flex:1; min-height:0; border:0 }
+  input { width:76px; accent-color:#eef1fa; margin-right:12px }
+</style>
+<main>
+<header>
+  <span>SoundCloud</span>
+  <input id="volume" type="range" min="0" max="100" step="1" value="60" aria-label="Volume">
+  <button type="button" id="close" aria-label="Stop and close" title="Stop and close">&#215;</button>
+</header>
+<iframe id="audio" title="SoundCloud player" allow="autoplay; encrypted-media" src="@widget@"></iframe>
+</main>
+<script src="https://w.soundcloud.com/player/api.js"></script>
+<script nonce="@nonce@">
+'use strict';
+const widget=SC.Widget('audio'), events=SC.Widget.Events;
+const volume=document.getElementById('volume');
+const state={ready:false,playing:false,position:0,duration:0,volume:@volume@,title:'',artist:''};
+state.lastVolume=state.volume || .6;
+volume.value=Math.round(state.volume*100);
+const level=value=>{
+  state.volume=Math.max(0,Math.min(1,value));
+  if(state.volume)state.lastVolume=state.volume;
+  volume.value=Math.round(state.volume*100);
+  widget.setVolume(Number(volume.value));
+};
+document.getElementById('close').onclick=()=>{state.closed=true;widget.pause()};
+volume.oninput=()=>level(volume.valueAsNumber/100);
+widget.bind(events.PLAY,()=>{state.playing=true});
+widget.bind(events.PAUSE,()=>{state.playing=false});
+widget.bind(events.FINISH,()=>{state.finished=true;state.closed=true});
+widget.bind(events.ERROR,()=>{state.error=true});
+let sampledAt=0, revision=0, checking=false;
+function position(ms) {
+  if (!Number.isFinite(ms) || ms<0) return;
+  state.position=ms/1000;
+  sampledAt=performance.now();
+  revision++;
+}
+widget.bind(events.PLAY_PROGRESS,e=>position(e.currentPosition));
+widget.bind(events.SEEK,e=>position(e.currentPosition));
+// A hidden, silent widget can stop sending progress events. Ask its
+// actual audio clock for a sample, without advancing a stalled stream.
+function snapshot() {
+  if (state.ready && state.playing && !state.closed && !state.error &&
+      !checking && performance.now()-sampledAt>750) {
+    checking=true;
+    const before=revision;
+    widget.getPosition(ms=>{
+      checking=false;
+      if (state.playing && !state.closed && !state.error && before===revision) position(ms);
+    });
+  }
+  return state;
+}
+widget.bind(events.READY,()=>{
+  state.ready=true;
+  level(state.volume);
+  widget.getDuration(ms=>{state.duration=ms/1000});
+  widget.getCurrentSound(item=>{
+    state.title=String(item?.title||'').slice(0,180);
+    state.artist=String(item?.user?.username||'').slice(0,100);
+  });
+  widget.play();
+});
+function transport(action,value) {
+  if(action==='play')widget.play();
+  if(action==='pause')widget.pause();
+  if(action==='volume')level(value);
+  if(action==='mute')level(state.volume?0:state.lastVolume);
+  if(action==='seek' && state.duration>0)widget.seekTo(Math.round(state.duration*1000*value));
+}
+</script>
+</html>

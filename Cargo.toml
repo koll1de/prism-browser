@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/prism", "crates/shield", "tools/bundle", "tools/chromium/core"]
+
+[workspace.package]
+edition = "2024"
+license = "BSD-3-Clause"
+version = "0.1.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

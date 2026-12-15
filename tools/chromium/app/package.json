@@ -1,0 +1,7 @@
+{
+  "name": "prism-chromium",
+  "productName": "Prism",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs"
+}

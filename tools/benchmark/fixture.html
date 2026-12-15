@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:">
+  <title>Prism local browser benchmark</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 0; color: #eef4fa; background: #10131d; font: 18px/1.5 system-ui, sans-serif }
+    main { margin: 12vh auto 0; padding: 1.5rem; max-width: 34rem }
+    header { color: #98e3cf; letter-spacing: .14em; font-weight: 600; font-size: .75rem }
+    h1 { margin: .75rem 0; font-size: clamp(1.75rem,5vw,3rem); line-height: 1.14 }
+    p { color: #c4cfde; margin: .8rem 0 1.6rem }
+    #status { border-top: 1px solid #39465f; padding-top: 1.25rem; font-size: .9rem }
+  </style>
+</head>
+<body>
+  <main>
+    <header>PRISM / LOCAL BENCHMARK</header>
+    <h1>Keep this tab visible</h1>
+    <p>Leave the window open and untouched until PowerShell asks you to close it. The test uses a temporary browser profile.</p>
+    <div id="status">Waiting for the first two animation frames…</div>
+  </main>
+  <script>
+    window.addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(async () => {
+      const status = document.getElementById('status');
+      try {
+        const response = await fetch('/ready', { cache: 'no-store', credentials: 'omit' });
+        if (!response.ok) throw new Error();
+        status.textContent = 'Page ready. Watch PowerShell for the close prompt.';
+      } catch {
+        status.textContent = 'Could not contact the local benchmark. Check PowerShell for details.';
+      }
+    })));
+  </script>
+</body>
+</html>

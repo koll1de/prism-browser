@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en" class="native">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src data:">
+<title>Prism video controls preview</title>
+<style>
+:root { --ink:#f0f1f3; --mute:#a4a7ae; --soft:#c9cbd0; --line:#ffffff19; --font:"Minecraft","Minecraft Extended",monospace; --ease:cubic-bezier(.2,.8,.2,1) }
+* { box-sizing:border-box; min-width:0 }
+[hidden] { display:none !important }
+body { margin:0; color:var(--ink); background:#090a0d; font:400 16px/1.4 var(--font); min-height:100vh; display:grid; place-items:center; padding:16px }
+main { width:min(820px,100%) }
+nav, .bar, .tool, .switch, .brand { display:flex; align-items:center; gap:10px }
+.brand { font-size:23px }
+nav { flex-wrap:wrap; justify-content:space-between; margin-bottom:22px }
+.switch { gap:3px; border-radius:12px; background:#1b1c21; padding:4px }
+button, input { font:inherit; border:0; background:none; color:inherit; padding:0 }
+button { cursor:pointer; padding:8px 12px; border-radius:8px }
+button:hover,.switch [aria-pressed=true] { background:#ffffff12 }
+button:focus-visible { outline:2px solid #8cc4ff }
+.switch [aria-pressed=true] { color:#b0d7ff }
+.bar { border-block:1px solid var(--line); padding:9px; background:#191a1f }
+.bar span { flex:1; padding-inline:10px; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.tool { width:32px; height:32px; justify-content:center; padding:0 }
+.ui { width:19px; height:19px }
+.frame { border:1px solid var(--line); border-radius:17px; background:#101115; overflow:hidden; box-shadow:0 24px 80px #0005 }
+section { display:grid; grid-template-columns:1fr auto; align-items:start }
+article { padding:clamp(20px,4vw,36px); align-self:center }
+#title { font-size:clamp(26px,4vw,36px); margin:14px 0; line-height:1.28 }
+#desc, footer { color:var(--mute); line-height:1.6 }
+#time,#feedback { color:#b0d7ff }
+#feedback { min-height:46px; margin:18px 0 0 }
+aside { padding:10px }
+aside:has(#dlP[hidden]):has(#clipP[hidden]):has(#tikTokP[hidden]):has(#postP[hidden]) { display:none }
+.pop { border:1px solid var(--line); border-radius:14px; width:340px; max-width:100%; padding:18px; background:#1a1b1e }
+.pop h2 { font-size:19px; margin:0 }
+.pop p { font-size:14px; line-height:1.45; color:var(--mute) }
+.btn { min-height:36px; border-radius:9px; background:#ffffff0e; font-size:15px; padding:6px 12px }
+.btn.block { width:100%; margin-top:12px }
+.btn.primary { color:#16171a; background:#e4e6eb }
+.btn.primary:hover { background:white }
+footer { margin-top:20px; font-size:14px }
+@media(max-width:680px) {
+  body { align-items:start; padding:12px }
+  section { grid-template-columns:1fr }
+  aside { justify-self:center; width:min(360px,100%) }
+  article { padding:14px 20px 0 }
+  #feedback { min-height:0; margin:8px 0 }
+  #desc { margin:4px 0 }
+  #title { margin:6px 0 }
+  .switch button { padding:8px }
+}
+</style>
+<link rel="stylesheet" href="../../ui/media.css">
+<main>
+  <nav>
+    <div class="brand"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32"><defs><linearGradient id="glass" x2="1" y2="1"><stop stop-color="#f0ddff"/><stop offset=".48" stop-color="#a3d8ff"/><stop offset="1" stop-color="#9276ff"/></linearGradient></defs><path d="M16 3 30 28H2Z" fill="none" stroke="url(#glass)" stroke-width="2.6" stroke-linejoin="round"/><path d="m16 3 4 17L2 28m18-8 10 8" stroke="#fff9" fill="none"/></svg> Prism</div>
+    <div class="switch" aria-label="Select a preview">
+      <button data-demo="youtube">YouTube</button>
+      <button data-demo="tiktok">TikTok</button>
+      <button data-demo="empty">No video</button>
+    </div>
+  </nav>
+  <div class="frame">
+    <div class="bar"><span id="address"></span><i hidden id="star"></i><button id="menuBtn">Downloads</button></div>
+    <section>
+      <article><span id="time"></span><h1 id="title"></h1><p id="desc"></p><p id="feedback" aria-live="polite"></p></article>
+      <aside><div class="pop" hidden id="dlP"><h2>Downloads</h2><p>No downloads in this preview.</p></div></aside>
+    </section>
+  </div>
+  <footer>This offline preview uses sample video information. No files are saved, no links are copied and no websites are contacted.</footer>
+</main>
+<script src="../../ui/media.js"></script>
+<script>
+const $ = s => document.querySelector(s), cur = 1, vpn = true;
+let activePop = null, example, tab = { id:cur, s:'newtab', q:'' };
+const current = () => tab;
+const icon = () => '<svg class="ui" aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 5L19 19M19 5L5 19"/></svg>';
+function closePops() {
+  if (activePop) activePop.hidden = true;
+  activePop = null;
+  $('#saveVideo').setAttribute('aria-expanded', 'false');
+}
+function togglePanel(id, button) {
+  const panel = $('#' + id), was = activePop === panel;
+  closePops();
+  if (was) return;
+  activePop = panel;
+  panel.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+}
+const media = prismMediaUI(msg => {
+  if (msg.cmd === 'probe_media') {
+    const meta = example === 'tiktok'
+      ? { link:'https://www.tiktok.com/@demo/video/1234', playbackError:true, duration:0, position:0 }
+      : { duration:14400, position:5400 };
+    media.result({ tab:cur, attempt:msg.id, site:example === 'empty' ? null : example, ...meta });
+  } else if (msg.cmd === 'select_post') {
+    media.result({ tab:cur, attempt:msg.id, site:'tiktok', link:msg.url, playbackError:true, duration:0, position:0 });
+  } else if (msg.cmd === 'play_tiktok') {
+    media.previewResult({ tab:cur, attempt:msg.id, reason:'In Prism a temporary preview would play here. Saving keeps the original MP4.' });
+  } else if (msg.cmd === 'save_video') {
+    $('#feedback').textContent = example === 'tiktok' ? 'The browser would start a direct TikTok download.' :
+      'Selected ' + prismTime(msg.start) + ' to ' + prismTime(msg.end) + ' (' + prismTime(msg.end - msg.start) + ').';
+  }
+});
+$('#openSnap').onclick = () => {
+  closePops();
+  $('#feedback').textContent = 'In Prism this copies the public link and opens SnapTik in a separate tab.';
+};
+$('#menuBtn').onclick = () => togglePanel('dlP', $('#menuBtn'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePops() });
+function select(name) {
+  example = name;
+  closePops();
+  media.reset();
+  const youtube = name === 'youtube', empty = name === 'empty';
+  tab = {id:cur, s:'web', q:youtube ? 'https://www.youtube.com/watch?v=Ab_-1234567' : 'https://www.tiktok.com/'};
+  $('#address').textContent = youtube ? 'youtube.com/watch' : 'tiktok.com';
+  $('#time').textContent = youtube ? '01:30:00 / 04:00:00' : empty ? 'No player' : 'Site player unavailable';
+  $('#title').textContent = youtube ? 'One minute from four hours' : empty ? 'No video on this page' : 'Save the current TikTok';
+  $('#desc').textContent = youtube ? 'Move the handles or enter a start and end time. Use the blue download icon to reopen the editor.' :
+    empty ? 'Press the blue download icon to see the notification.' : 'Try the play button or press the download arrow for a direct save. Open Downloads for the separate SnapTik option.';
+  $('#feedback').textContent = '';
+  for (const b of document.querySelectorAll('[data-demo]')) b.setAttribute('aria-pressed',String(b.dataset.demo === name));
+  media.refresh();
+  if (youtube) $('#saveVideo').click();
+}
+for (const b of document.querySelectorAll('[data-demo]')) b.onclick = () => select(b.dataset.demo);
+select('youtube');
+</script>
+</html>

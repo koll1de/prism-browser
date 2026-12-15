@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Prism in-page streaming test</title>
+<video muted playsinline width="320" height="180"></video>
+<script>
+// Only the first half of each file is ever sent. A frame delivered to the
+// compositor while the connection is still open demonstrates progressive play.
+const video = document.querySelector('video');
+async function play(ext, codecs) {
+  const started = performance.now();
+  let first = -1, frames = 0, audio = -1, initialTime = 0;
+  const advertised = Number(!!video.canPlayType('video/' + ext + '; codecs="' + codecs + '"'));
+  const result = await new Promise(resolve => {
+    let callback;
+    const timer = setTimeout(() => finish('timeout'), 15000);
+    function finish(state) {
+      clearTimeout(timer);
+      if (callback != null) video.cancelVideoFrameCallback(callback);
+      video.onerror = null;
+      resolve(state);
+    }
+    function frame(_, metadata) {
+      if (first < 0) {
+        first = Math.round(performance.now() - started);
+        initialTime = metadata.mediaTime;
+      }
+      frames++;
+      audio = video.webkitAudioDecodedByteCount ?? -1;
+      if (frames >= 3 && metadata.mediaTime - initialTime >= 0.08 && video.videoWidth > 0 &&
+          (audio !== 0 || metadata.mediaTime > 1)) return finish('playing');
+      callback = video.requestVideoFrameCallback(frame);
+    }
+    video.onerror = () => finish(video.error?.code === 4 ? 'unsupported' : 'error');
+    video.src = '/__TOKEN__/clip.' + ext;
+    callback = video.requestVideoFrameCallback(frame);
+    video.play().catch(e => finish(e.name === 'NotSupportedError' ? 'unsupported' : 'error'));
+  });
+  video.pause();
+  await fetch(['/__TOKEN__', ext, result, frames, first, audio, advertised].join('/'), { cache: 'no-store' });
+  video.removeAttribute('src');
+  video.load();
+}
+(async () => {
+  await play('webm', 'vp9, opus');
+  await play('mp4', 'avc1.42C01E, mp4a.40.2');
+})();
+</script>
