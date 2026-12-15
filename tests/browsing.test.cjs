@@ -6,6 +6,7 @@ const {CHROME_UA, webPermissions, externalLinks} = require('../tools/chromium/ap
 const {pageMenuItems} = require('../tools/chromium/app/page-menu.cjs');
 const {popupManager} = require('../tools/chromium/app/popups.cjs');
 const {createViews} = require('../tools/chromium/app/views.cjs');
+const {privacyBlock} = require('../tools/chromium/app/privacy.cjs');
 
 test('the user agent reads as plain Chrome on Windows', () => {
   assert.match(CHROME_UA, /^Mozilla\/5\.0 \(Windows NT 10\.0; Win64; x64\) .* Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/);
@@ -89,7 +90,7 @@ test('the right-click menu covers links, text fields, selections and the page', 
   assert.deepEqual(labels(pageMenuItems({...base, params:{linkURL:'https://a.example/x'}})),
     ['Open link in new tab', 'Copy link address']);
   assert.deepEqual(labels(pageMenuItems({...base, params:{linkURL:'javascript:alert(1)'}})),
-    ['Back', 'Forward', 'Reload']);
+    ['Back', 'Forward', 'Reload', 'Print…']);
   const field = pageMenuItems({...base, params:{isEditable:true, editFlags:{canPaste:true, canCut:false}}});
   assert.deepEqual(labels(field), ['Undo', 'Redo', 'Cut', 'Copy', 'Paste', 'Select all']);
   field.find(i => i.label === 'Paste').click();
@@ -171,6 +172,34 @@ test('a site’s own fullscreen button fills the window and Escape leaves it', (
   assert.equal(wc.zoom, 0);
 });
 
+test('unsaved work asks before leaving, Ctrl+P prints and mouse buttons go back and forward', () => {
+  let answer = false; const went = []; const printed = [];
+  const wc = Object.assign(new EventEmitter(), {id:1, isDestroyed:() => false,
+    loadURL:() => Promise.resolve(), getURL:() => 'https://docs.example/edit', getTitle:() => '',
+    navigationHistory:{canGoBack:() => true, canGoForward:() => true, goBack:() => went.push('back'),
+      goForward:() => went.push('forward')}, isLoadingMainFrame:() => false,
+    focus() {}, setWindowOpenHandler() {}, isAudioMuted:() => false, isCurrentlyAudible:() => false,
+    setAudioMuted() {}, setBackgroundThrottling() {}, print(options) { printed.push(options); }});
+  class View { constructor() { this.webContents = wc; } setVisible() {} setBounds() {} }
+  const win = Object.assign(new EventEmitter(), {webContents:new EventEmitter(), isDestroyed:() => false,
+    isFullScreen:() => false, getContentBounds:() => ({width:1200, height:800}),
+    contentView:{addChildView() {}, removeChildView() {}}});
+  const m = createViews({win, WebContentsView:View, session:{}, online:() => true, send:() => true,
+    emit() {}, probes:{}, leave:() => answer});
+  m.handle({cmd:'load', tab:1, url:'https://docs.example/edit'});
+  m.handle({cmd:'sync', cur:1, web:[1], modal:false, show:true, rect:{x:10, y:90, w:1100, h:700}});
+  const unload = () => { let left = false; wc.emit('will-prevent-unload', {preventDefault() { left = true; }}); return left; };
+  assert.equal(unload(), false); // "Stay" keeps the page.
+  answer = true;
+  assert.equal(unload(), true); // "Leave" lets the navigation go on.
+  wc.emit('before-input-event', {preventDefault() {}}, {type:'keyDown', key:'p', control:true});
+  assert.deepEqual(printed, [{silent:false, printBackground:true}]);
+  win.emit('app-command', {}, 'browser-backward');
+  win.emit('app-command', {}, 'browser-forward');
+  win.emit('app-command', {}, 'volume-up');
+  assert.deepEqual(went, ['back', 'forward']);
+});
+
 test('a popup can open one nested sign-in window and closes with its opener', () => {
   const p = popups();
   const web = id => Object.assign(new EventEmitter(), {id, setWindowOpenHandler(f) { this.open = f; },
@@ -208,4 +237,72 @@ test('a click only opens a window from the document it happened in', () => {
   assert.equal(p.m.open(p.tab, request).action, 'deny');
   p.click();
   assert.equal(p.m.open(p.tab, request).action, 'allow');
+});
+
+test('tracker companies\' own sites open, and their trackers stay blocked elsewhere', () => {
+  const block = (address, source, kind = 'xhr') => privacyBlock(new URL(address), source, kind);
+  // A page the user opens is never blocked by the built-in list.
+  for (const address of ['https://sentry.io/welcome/', 'https://mixpanel.com/', 'https://analytics.google.com/analytics/web/',
+    'https://ads.tiktok.com/', 'https://clarity.ms/'])
+    assert.equal(block(address, 'https://www.google.com/', 'document'), null, address);
+  // Their dashboards talk to their own hosts.
+  assert.equal(block('https://us.sentry.io/api/0/issues/', 'https://acme.sentry.io/issues/'), null);
+  assert.equal(block('https://analytics.google.com/analytics/web/data', 'https://analytics.google.com/'), null);
+  assert.equal(block('https://api.segment.com/v1/sources', 'https://app.segment.com/'), null);
+  // The same hosts are blocked when another site loads them.
+  assert.equal(block('https://o1.ingest.sentry.io/api/1/envelope/', 'https://shop.example/'), 'tracker');
+  assert.equal(block('https://analytics.google.com/g/collect', 'https://shop.example/'), 'tracker');
+  assert.equal(block('https://cdn.segment.com/analytics.js', 'https://news.example.co.uk/', 'script'), 'tracker');
+  assert.equal(block('https://ads.tiktok.com/pixel', 'https://www.tiktok.com/'), 'tracker');
+  assert.equal(block('https://analytics.google.com/g/collect', 'https://www.google.com/'), 'tracker');
+  // Pure telemetry hosts are blocked on their own site too.
+  assert.equal(block('https://spade.twitch.tv/track', 'https://www.twitch.tv/'), 'tracker');
+  assert.equal(block('https://mcs.tiktokv.com/v1/list', 'https://www.tiktok.com/'), 'tracker');
+  assert.equal(block('https://bat.bing.com/bat.js', 'https://www.bing.com/', 'script'), 'tracker');
+});
+
+test('YouTube watch history and TikTok view counts are reported, diagnostics are not', () => {
+  const block = address => privacyBlock(new URL(address), 'https://www.youtube.com/watch?v=x', 'xhr');
+  assert.equal(block('https://www.youtube.com/api/stats/watchtime?cpn=1'), null);
+  assert.equal(block('https://www.youtube.com/api/stats/playback?cpn=1'), null);
+  assert.equal(block('https://www.youtube.com/api/stats/qoe?cpn=1'), 'tracker');
+  assert.equal(block('https://www.youtube.com/api/stats/ads?cpn=1'), 'tracker');
+  assert.equal(block('https://www.youtube.com/youtubei/v1/log_event'), 'tracker');
+  assert.equal(privacyBlock(new URL('https://www.tiktok.com/aweme/v1/aweme/stats/'), 'https://www.tiktok.com/', 'xhr'), null);
+  assert.equal(privacyBlock(new URL('https://www.tiktok.com/monitor_browser/collect/'), 'https://www.tiktok.com/', 'xhr'), 'tracker');
+});
+
+test('a page asking for passkey autofill on load gets no Windows dialog', async () => {
+  const Module = require('node:module');
+  const file = require.resolve('../tools/chromium/app/page-preload.cjs');
+  const calls = [];
+  class CredentialsContainer { get(options) { calls.push(options); return Promise.resolve('native'); } }
+  const saved = {P:globalThis.PublicKeyCredential, C:globalThis.CredentialsContainer};
+  globalThis.PublicKeyCredential = {isConditionalMediationAvailable:() => Promise.resolve(true)};
+  globalThis.CredentialsContainer = CredentialsContainer;
+  const load = Module._load;
+  Module._load = (name, ...rest) => name === 'electron' ?
+    {contextBridge:{executeInMainWorld:({func}) => func()}, webFrame:{}} : load(name, ...rest);
+  try { delete require.cache[file]; require(file); } finally { Module._load = load; }
+  const credentials = new CredentialsContainer();
+  assert.equal(await PublicKeyCredential.isConditionalMediationAvailable(), false);
+  const abort = new AbortController();
+  const pending = credentials.get({mediation:'conditional', signal:abort.signal});
+  abort.abort();
+  await assert.rejects(pending, {name:'AbortError'});
+  assert.equal(calls.length, 0);
+  // A passkey button the user presses still reaches Windows.
+  assert.equal(await credentials.get({publicKey:{}}), 'native');
+  assert.equal(calls.length, 1);
+  globalThis.PublicKeyCredential = saved.P; globalThis.CredentialsContainer = saved.C;
+});
+
+test('only the built-in PDF viewer\'s own files count as the PDF viewer', () => {
+  const {pdfViewer} = require('../tools/chromium/app/policy.cjs');
+  assert.equal(pdfViewer('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html'), true);
+  assert.equal(pdfViewer('chrome://resources/js/assert.js'), true);
+  assert.equal(pdfViewer('chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html'), false);
+  assert.equal(pdfViewer('chrome://settings/'), false);
+  assert.equal(pdfViewer('https://mhjfbmdgcfjbbpaeojofohoefgiehjai/'), false);
+  assert.equal(pdfViewer('file:///C:/a.pdf'), false);
 });

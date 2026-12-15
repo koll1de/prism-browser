@@ -2,17 +2,23 @@
 
 // Local baseline for empty/stale filter caches. Match DNS labels, never a
 // substring of a referrer, a query parameter or an arbitrary request body.
+// These hosts are blocked when another site loads them. Their own websites
+// and dashboards (Google Analytics, Sentry, Mixpanel, TikTok Ads) still work.
 const trackers = [
   'google-analytics.com', 'analytics.google.com', 'googletagmanager.com',
   'googlesyndication.com', 'googleadservices.com', 'doubleclick.net',
-  'doubleclick.com', 'googletagservices.com', 'pagead2.google.com',
-  'facebook.net', 'pixel.facebook.com', 'analytics.twitter.com', 'ads-twitter.com',
-  'analytics.tiktok.com', 'business-api.tiktok.com', 'ads.tiktok.com',
-  'log.tiktokv.com', 'mon.tiktokv.com', 'mcs.tiktokv.com', 'byteoversea.net',
-  'clarity.ms', 'bat.bing.com', 'events.data.microsoft.com', 'app-measurement.com',
+  'doubleclick.com', 'googletagservices.com', 'ads-twitter.com',
+  'business-api.tiktok.com', 'ads.tiktok.com', 'byteoversea.net',
+  'clarity.ms', 'app-measurement.com',
   'scorecardresearch.com', 'hotjar.com', 'hotjar.io', 'fullstory.com', 'sentry.io',
   'mixpanel.com', 'amplitude.com', 'segment.io', 'segment.com', 'posthog.com',
-  'bugsnag.com', 'spade.twitch.tv', 'snap.licdn.com', 'sc-analytics.appspot.com',
+  'bugsnag.com', 'snap.licdn.com', 'sc-analytics.appspot.com',
+];
+// Pure telemetry hosts, blocked even on their own site.
+const telemetry = [
+  'pagead2.google.com', 'pixel.facebook.com', 'analytics.twitter.com',
+  'analytics.tiktok.com', 'log.tiktokv.com', 'mon.tiktokv.com', 'mcs.tiktokv.com',
+  'bat.bing.com', 'events.data.microsoft.com', 'spade.twitch.tv',
 ];
 const youtube = ['youtube.com','youtu.be','youtube-nocookie.com'];
 const host = url => url.hostname.toLowerCase().replace(/\.+$/, '');
@@ -24,15 +30,19 @@ function trackingPath(name, url) {
   try { path = decodeURIComponent(url.pathname).toLowerCase().replace(/\/+/g, '/'); }
   catch { path = url.pathname.toLowerCase(); }
   if (matches(name, youtube) || under(name, 'youtubei.googleapis.com')) {
-    return /^\/(?:api\/stats|ptracking|pagead|youtubei\/v\d+\/log_event|attribution_tracking)(?:\/|$)/.test(path);
+    // Watch time and playback reports stay: YouTube needs them for watch
+    // history, resume positions and view counts.
+    return /^\/(?:api\/stats\/(?:qoe|ads|atr)|ptracking|pagead|youtubei\/v\d+\/log_event|attribution_tracking)(?:\/|$)/.test(path);
   }
   if (matches(name, ['tiktok.com','tiktokv.com','byteoversea.com'])) {
     return /^(?:mon|mcs|log|analytics|telemetry|applog)(?:[-.])/.test(name) ||
-      /^\/(?:monitor_browser|monitor_web|service\/2\/app_log|api\/analytics|api\/stats|web\/report|aweme\/v1\/aweme\/stats)(?:\/|$)/.test(path);
+      /^\/(?:monitor_browser|monitor_web|service\/2\/app_log|api\/analytics|web\/report)(?:\/|$)/.test(path);
   }
   if (matches(name, ['facebook.com','instagram.com'])) {
     return /^\/(?:tr|ajax\/bz|logging_client_events|api\/v1\/logging_client_events)(?:\/|$)/.test(path);
   }
+  // The Facebook pixel. Its login and embed SDK on the same host loads.
+  if (under(name, 'facebook.net')) return /\/(?:fbevents\.js|signals\/|tr\/?$)/.test(path);
   if (matches(name, ['x.com','twitter.com'])) return /^\/(?:i\/api\/1\.1\/)?jot\//.test(path);
   if (under(name, 'google.com')) return /^\/(?:gen_204|generate_204|pagead|g\/collect|ccm\/collect)(?:\/|$)/.test(path);
   return false;
@@ -61,10 +71,16 @@ function soundCloudLicense({url,kind,method}) {
 // and beacons. Ordinary third-party requests (CDNs, sign-in providers, bot
 // checks, embeds, audio hosts) go to the Rust ad, tracker and threat lists
 // instead of being cut off here, so sites work like in a normal browser.
-function privacyBlock(url, _source, kind) {
+function privacyBlock(url, source, kind) {
+  // A page the user opens is never blocked here. The threat list still is.
+  if (kind === 'document') return null;
   const name = host(url);
-  if (kind === 'ping' || matches(name, trackers) || trackingPath(name, url)) return 'tracker';
-  return null;
+  if (kind === 'ping' || matches(name, telemetry) || trackingPath(name, url)) return 'tracker';
+  const root = trackers.find(item => under(name, item));
+  if (!root) return null;
+  // Open on the tracker company's own site, for example a Sentry dashboard.
+  const page = URL.parse(source || '');
+  return page && under(host(page), root) ? null : 'tracker';
 }
 
 // Bot protection that sites need before they accept a sign-in, a like or a

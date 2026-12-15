@@ -927,8 +927,7 @@ dialog .actions { margin-top:23px }
     <button class="btn" id="changeWall">Change image</button>
     <button class="btn" id="removeWall">Remove image</button>
   </div>
-  <p role="status" id="wallNote">PNG, JPG, WebP, MP4 or WebM
-Stored on this device</p>
+  <p role="status" id="wallNote">PNG, JPG, WebP, MP4 or WebM</p>
   <div id="glassSettings" hidden>
     <label for="frameOpacity"><span id="frameLabel">Frame opacity</span><output for="frameOpacity"></output>
       <input type="range" id="frameOpacity" aria-labelledby="frameLabel" min="0" max="100" step="1">
@@ -2090,7 +2089,7 @@ const wallpaper = (() => {
     video:{button:$('#wallpapers [data-wall=video]'),input:videoFile,poster:'',name:'video',key:'video'}
   };
   const hint=()=>({custom:'PNG, JPG or WebP up to 20 MB',video:'MP4 or WebM up to 250 MB'}[prefs.wall]||
-    'PNG, JPG, WebP, MP4 or WebM')+'\nStored on this device';
+    'PNG, JPG, WebP, MP4 or WebM');
   const graphite='radial-gradient(ellipse at 50% 34%,#292b30,#17181b 64%,#101113)';
   const dbName='prism-wallpaper', limit=20*1024*1024, videoLimit=250*1024*1024;
   const personal=()=>!!slots[prefs.wall];
@@ -2666,13 +2665,15 @@ function dismissContext(restore=false){
   if(contextMenu.parentElement!==document.body)document.body.append(contextMenu);
   if(restore&&previous?.isConnected)previous.focus({preventScroll:true})
 }
-function openContext(event,label,items){
+function openContext(event,label,items,head=true){
   event.preventDefault();hideHint();dismissContext();
   menuReturn=document.activeElement;
   const box=contextMenu;
   box.setAttribute('aria-label',label);
-  const title=document.createElement('h2');
-  title.className='ctxHead';title.textContent=label;box.append(title);
+  if(head){
+    const title=document.createElement('h2');
+    title.className='ctxHead';title.textContent=label;box.append(title);
+  }
   for(const entry of items){
     if(!entry){box.append(document.createElement('hr'));continue}
     const [name,fn,disabled,key]=entry;
@@ -2732,7 +2733,7 @@ document.addEventListener('contextmenu',e=>{
   if(tab){
     const t=tabs.find(t=>t.id===+tab.dataset.id);
     if(!t)return;
-    return openContext(e,info(t).t,[fresh,['Duplicate tab',()=>openNew(t)],reopen,null,['Close tab',()=>closeTab(t.id)]])
+    return openContext(e,info(t).t,[fresh,['Duplicate tab',()=>openNew(t)],reopen,null,['Close tab',()=>closeTab(t.id)]],false)
   }
   if(book){
     const i=+(book.dataset.book??book.dataset.edit),b=books[i];
@@ -2758,7 +2759,7 @@ document.addEventListener('contextmenu',e=>{
   if(t.s==='newtab')items.push(['Add shortcut',()=>editBook()],['Customize Home',()=>togglePanel('customP',$('#menuBtn'))]);
   else if(t.s==='loop')items.push([$('#pinZoom').dataset.tip,()=>$('#pinZoom').click()],['Save animation',()=>$('.mediaStage [download]').click()]);
   else items.push([$('#star').dataset.tip,()=>$('#star').click()],['Copy address',()=>copyText(info(t).u)]);
-  openContext(e,info(t).t,items)
+  openContext(e,info(t).t,items,false)
 });
 document.addEventListener('pointerdown',e=>{
   if(!contextMenu.contains(e.target))dismissContext()

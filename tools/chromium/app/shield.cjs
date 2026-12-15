@@ -1,4 +1,5 @@
 'use strict';
+const { pdfViewer } = require('./policy.cjs');
 const { privacyBlock, siteCheck } = require('./privacy.cjs');
 
 // This hook belongs only to the session for remote tabs. The trusted shell
@@ -124,6 +125,8 @@ function installShield({ session, send, emit, getSource, online, benchmark, fetc
     if (benchmarkOrigin && url.origin !== benchmarkOrigin) return deny();
     // Keep extension code in the web session. Only a popup opened from the
     // trusted toolbar can load an extension as its main document.
+    // The built-in PDF viewer loads its own files inside the tab.
+    if (!page && pdfViewer(url)) return callback({ cancel: false });
     if (url.protocol === 'chrome-extension:') return callback({ cancel: !allowExtension(url,details) });
     // MSE players and local images may use non-network blob/data subresources.
     // Never let these or a local path become a top-level browsing destination.

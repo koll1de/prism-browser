@@ -95,4 +95,12 @@ const webPreferences = Object.freeze({
   plugins: false, devTools: false, navigateOnDragDrop: false, spellcheck: false,
   safeDialogs: true, disableDialogs: true,
 });
-module.exports = { SHELL, webURL, command, testProfile, webPreferences };
+// Chromium's built-in PDF viewer. It runs as an internal page inside the
+// tab that opened the PDF. Sites cannot load its files themselves.
+function pdfViewer(url) {
+  const u = typeof url === 'string' ? URL.parse(url) : url;
+  if (!u || u.username || u.password || u.port) return false;
+  return u.protocol === 'chrome-extension:' && u.hostname === 'mhjfbmdgcfjbbpaeojofohoefgiehjai' ||
+    u.protocol === 'chrome:' && u.hostname === 'resources';
+}
+module.exports = { SHELL, webURL, command, testProfile, webPreferences, pdfViewer };

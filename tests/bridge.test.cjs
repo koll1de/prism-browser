@@ -193,7 +193,8 @@ test('a failed SoundCloud handoff displays the existing retry control without gr
 test('local scans never trigger signature updates without a click', () => {
   const h = harness({},true);
   h.send({evt:'scanner',verified:true,time:Date.now()});
-  assert.match(h.$('#scanStatus').textContent,/Offline scans/);
+  assert.equal(h.$('#scanStatus').textContent,'');
+  assert.equal(h.$('#scanStatus').hidden,true);
   const button = h.$('#updateAV');
   h.$('#pauseBrowsing').onclick(); h.flush();
   button.onclick();

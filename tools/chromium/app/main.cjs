@@ -105,6 +105,7 @@ function open() {
   const pages = session.fromPartition('persist:prism-web');
   restrict(shellSession, true);
   pages.setUserAgent(CHROME_UA);
+  pages.registerPreloadScript?.({type:'frame', id:'prism-page', filePath:path.join(__dirname,'page-preload.cjs')});
   installPrivacyHeaders(pages);
   // Only the trusted session registers this scheme. There is no file
   // navigation, navigation to the interface from a site, or shared preload.
@@ -183,6 +184,10 @@ function open() {
   const views = createViews({win, BrowserWindow, WebContentsView, session:pages, videoMenu, soundCloud,
     pageMenu:videoMenu ? createPageMenu({Menu, clipboard}) : null,
     external:benchmark ? null : externalLinks({dialog, win, open:url => desktop.openExternal(url)}),
+    leave:benchmark ? null : t => !win.isDestroyed() && dialog.showMessageBoxSync(win, {
+      type:'question', title:'Prism', noLink:true, defaultId:1, cancelId:1,
+      message:'Leave this page?', detail:'Changes you made on ' + (URL.parse(t.wc.getURL())?.host || 'this site') + ' may not be saved.',
+      buttons:['Leave', 'Stay']}) === 0,
     playerSession:session.fromPartition('prism-now-playing'), send, emit, online, benchmark, probes});
   const options = {session:pages, send, emit, online, benchmark, getSource:views.getSource};
   // Start rejecting unsolicited shell downloads before the first navigation.

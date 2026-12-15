@@ -217,8 +217,11 @@ test('sign-in, bot checks and CDNs are left to the lists while known trackers st
     ['https://fonts.googleapis.com/css2?family=Roboto','stylesheet']])
     assert.equal(privacyBlock(new URL(address),site,kind),null,address);
   for(const address of ['https://www.google-analytics.com/g/collect','https://www.googletagmanager.com/gtm.js',
-    'https://stats.g.doubleclick.net/j/collect','https://www.google.com/gen_204','https://connect.facebook.net/sdk.js'])
+    'https://stats.g.doubleclick.net/j/collect','https://www.google.com/gen_204',
+    'https://connect.facebook.net/en_US/fbevents.js','https://connect.facebook.net/signals/config/1'])
     assert.equal(privacyBlock(new URL(address),site,'script'),'tracker',address);
+  // "Log in with Facebook" and Facebook embeds use the SDK on the pixel's host.
+  assert.equal(privacyBlock(new URL('https://connect.facebook.net/en_US/sdk.js'),site,'script'),null);
   assert.equal(privacyBlock(new URL(site+'/beacon'),site,'ping'),'tracker');
 });
 
@@ -504,7 +507,7 @@ test('background playback keeps streaming while the shield still filters it',()=
   const rule=h.request(audio);
   h.decide(1);
   assert.deepEqual(rule,[true]);
-  assert.deepEqual(h.request('https://www.youtube.com/api/stats/watchtime','xhr'),[true]);
+  assert.deepEqual(h.request('https://www.youtube.com/api/stats/qoe','xhr'),[true]);
   h.wc.audible=false;
   h.wc.emit('media-paused');
   assert.equal(h.wc.throttled,true);

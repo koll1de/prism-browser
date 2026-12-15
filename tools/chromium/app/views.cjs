@@ -1,5 +1,5 @@
 'use strict';
-const { webURL, webPreferences } = require('./policy.cjs');
+const { webURL, webPreferences, pdfViewer } = require('./policy.cjs');
 const {popupManager} = require('./popups.cjs');
 const {soundCloudPage} = require('./privacy.cjs');
 const {soundCloudPageControls} = require('./soundcloud-page.cjs');
@@ -27,7 +27,7 @@ async function evaluate(wc, code) {
 }
 
 function createViews({ win, BrowserWindow, WebContentsView, session, playerSession, videoMenu, soundCloud, send, emit, online, benchmark, probes,
-    pageMenu = null, external = null }) {
+    pageMenu = null, external = null, leave = null }) {
   const tabs = new Map(), byContents = new Map();
   let selected = 0, visible = false, modal = false, rect;
   const allowed = value => webURL(value, benchmark);
@@ -97,6 +97,12 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
   win.webContents.on?.('before-input-event',browserKey);
   win.on?.('resize',() => {if (full) place();});
   win.on?.('move',()=>{if (tabs.get(selected)?.protectedAudio) place();});
+  // The back and forward buttons on a mouse or keyboard.
+  win.on?.('app-command',(_event,cmd)=>{
+    const t=tabs.get(selected);
+    if (!active(t) || !['browser-backward','browser-forward'].includes(cmd)) return;
+    navigate(t,cmd==='browser-backward'?'back':'forward');
+  });
   win.on?.('leave-full-screen',() => leaveFull(true));
   win.on?.('blur',() => {for (const t of tabs.values()) popups.clear(t);});
   function place() {
@@ -162,8 +168,9 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     // Inspect is available only for the sandboxed site, never the trusted
     // shell, Home player, extensions or sign-in windows.
     // Sites may show their own alert/confirm dialogs (e.g. "Leave page?").
+    // plugins: Chromium's PDF viewer, so a PDF link shows the PDF in the tab.
     const view = new WebContentsView({webPreferences: {...webPreferences, session,devTools:!!videoMenu,
-      disableDialogs:false}});
+      disableDialogs:false, plugins:true}});
     const wc = view.webContents;
     const t = {tab, view, wc, id: wc.id, epoch:0, generation:0, url, idleAllowed:true, ok:false, playback:playback(wc)};
     t.style = pageStyle(view);
@@ -219,7 +226,7 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
       if (!online()) return event.preventDefault();
       if (event.isMainFrame !== false && external?.(url, t)) return event.preventDefault();
       if (event.isMainFrame === false && !benchmark && typeof url === 'string' &&
-          /^(about:(blank|srcdoc)$|blob:https?:\/\/|data:)/i.test(url)) return;
+          (/^(about:(blank|srcdoc)$|blob:https?:\/\/|data:)/i.test(url) || pdfViewer(url))) return;
       if (!allowed(url)) event.preventDefault();
     }
     wc.on('will-frame-navigate', guard);
@@ -260,6 +267,11 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     for (const event of ['did-start-loading','page-title-updated']) {
       wc.on(event, () => state(t));
     }
+    // A page with unsaved work asks before it is left. Without an answer
+    // Chromium silently cancels the reload, the link or the new address.
+    wc.on('will-prevent-unload', event => {
+      if (leave?.(t)) event.preventDefault();
+    });
     // Ctrl + mouse wheel zoom, like other browsers.
     wc.on('zoom-changed', (_event, direction) => zoom(t, direction === 'in' ? 1 : -1));
     wc.on('render-process-gone', () => remove(t, true));
@@ -286,6 +298,9 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
       } else if (input.control && !input.alt && ['=','+','-','0'].includes(k)) {
         event.preventDefault();
         zoom(t, k === '0' ? 0 : k === '-' ? -1 : 1);
+      } else if (input.control && !input.alt && k === 'p') {
+        event.preventDefault();
+        print(t);
       } else if (k === 'f5' || (input.control && !input.alt && k === 'r')) {
         event.preventDefault();
         wc.reload();
@@ -295,6 +310,10 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
       }
     });
     return t;
+  }
+  // Opens the Windows print dialog for the page.
+  function print(t) {
+    if (live(t)) t.wc.print({silent:false, printBackground:true}, () => {});
   }
   function zoom(t, step) {
     if (!live(t)) return;
@@ -306,6 +325,7 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     const h = t.wc.navigationHistory;
     if (cmd === 'stop') t.wc.stop();
     else if (cmd === 'reload') t.wc.reload();
+    else if (cmd === 'print') print(t);
     else if (cmd === 'back' && h.canGoBack()) h.goBack();
     else if (cmd === 'forward' && h.canGoForward()) h.goForward();
   }

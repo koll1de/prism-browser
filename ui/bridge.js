@@ -419,7 +419,7 @@
     let lastSent;
 
     $('.winbuttons').setAttribute('aria-label', 'Window controls');
-    $('#menuP .about').textContent = 'Prism browser';
+    $('#menuP .about').hidden = true;
     $('meta[name="description"]').content = 'Prism browser';
 
     setVpn = function (enabled) {
@@ -603,8 +603,9 @@
     label.textContent = !msg.verified ? 'Scanner verification failed. Downloads will be held.'
       : (msg.result === 'failed' ? 'Update interrupted. ' : '') +
         (stale ? 'Update ClamAV definitions to release new downloads.'
-          : 'Offline scans use definitions from ' + new Date(msg.time).toLocaleDateString() +
-            '. Update every 14 days. Inconclusive scans and files over 1,800 MiB are held.');
+          : '');
+    // Nothing to say while the scanner is healthy and up to date.
+    label.hidden = !label.textContent;
   }
   $('#shieldP h2').insertAdjacentHTML('afterend',
     '<p class="note" role="status" id="filterStatus" data-warning="true">Loading protection lists…</p>');

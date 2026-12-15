@@ -41,6 +41,7 @@ function pageMenuItems({params, canBack, canForward, openTab, navigate, wc, clip
     items.push({label:'Back', enabled:canBack, click:() => navigate('back')});
     items.push({label:'Forward', enabled:canForward, click:() => navigate('forward')});
     items.push({label:'Reload', click:() => navigate('reload')});
+    items.push({label:'Print…', click:() => navigate('print')});
   }
   sep();
   items.push({label:'Inspect', click:() => {

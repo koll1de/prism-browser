@@ -74,7 +74,7 @@ test('first-party telemetry, pings and dedicated tracker hosts are blocked even 
     'https://www.tiktok.com/monitor_browser/collect/batch/',
     'https://mon-va.tiktokv.com/report', 'https://ads.tiktok.com./pixel',
     'https://www.youtube.com/youtubei/v1/log_event?key=abc',
-    'https://www.youtube.com/api/%73tats/watchtime?range=300',
+    'https://www.youtube.com/api/%73tats/qoe?range=300',
     'https://www.instagram.com/api/v1/logging_client_events/',
     'https://www.facebook.com/tr?id=1', 'https://x.com/i/api/1.1/jot/client_event.json',
     'https://analytics.google.com/collect', 'https://www.googletagmanager.com/gtm.js',
