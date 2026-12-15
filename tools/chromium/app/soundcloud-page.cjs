@@ -27,26 +27,32 @@ function playTarget(point, capturing=false) {
     bar.watchQueue();
     return {queue:true};
   }
+  // A press that can start the site's own player without a Play button
+  // Prism can resolve: a waveform, a queue row, a track row or a tile.
+  const starter=hit.closest('.queueItemView') || (!hit.closest('.playControls') && hit.closest(
+    '.waveform,.sc-button-play,[class*="playButton" i],[class*="playableTile" i],[class*="trackItem" i],[class*="trackListItem" i]'));
+  const other=starter ? {native:true} : null;
   // SoundCloud removes pointer events from a Play button after a failed
   // license check, leaving the button's parent as the hit target.
   let button=hit.closest('.playButton,.playControl,.sc-button-play,.queueItemView__playButton,button[aria-label^="Play " i]');
   if (!button) button=hit.closest('.soundTitle__playButton,.soundBadge__playButton,.sound__playButton,.playableTile__playButton')
     ?.querySelector('.playButton');
   if (!button && point===null && !hit.closest('button,a,[role=button]')) button=doc.querySelector('.playControl');
-  if (!button || button.matches('.playing,.sc-button-pause,[title="Pause" i]')) return null;
+  if (!button) return other;
+  if (button.matches('.playing,.sc-button-pause,[title="Pause" i]')) return null;
   const badge=button.matches('.playControl');
   const row=button.closest('.sound,.soundBadge,.searchItem,.soundList__item,.trackItem,.chartTrack,.playableTile,.audible,.queueItemView');
   const link=badge ? doc.querySelector('.playbackSoundBadge__titleLink[href]') :
     row?.querySelector('a.soundTitle__title[href],a.soundBadge__title[href],a.trackItem__trackTitle[href],'+
       'a.playableTile__mainHeading[href],.queueItemView__title a[href],a[itemprop="url"][href],a.sound__coverArt[href]');
   const target=link?.href || (button.closest('.fullHero,.listenContext,.listenHero') ? doc.location.href : '');
-  if (!target || target.length>4096) return null;
+  if (!target || target.length>4096) return other;
   const url=URL.parse(target);
   if (!url || url.username || url.password || url.protocol!=='https:' ||
-      !['https://soundcloud.com','https://www.soundcloud.com'].includes(url.origin)) return null;
+      !['https://soundcloud.com','https://www.soundcloud.com'].includes(url.origin)) return other;
   // Drop the nested desktop shell prefix, never a secret sharing suffix.
   if (doc!==document && url.origin===location.origin) url.pathname=url.pathname.replace(/^\/n\//,'/');
-  if ([...url.searchParams.keys()].some(k=>/token|secret|private|pass|auth|code/i.test(k))) return null;
+  if ([...url.searchParams.keys()].some(k=>/token|secret|private|pass|auth|code/i.test(k))) return other;
   const notices=Array.from(document.querySelectorAll('.drmLicenseError[role=alert]'));
   globalThis.__prismCloudClick={button:new WeakRef(button),notices:new WeakSet(notices)};
   bar?.prepare(url.href,button,globalThis.__prismCloudClick.notices);
@@ -92,6 +98,36 @@ function dismissPlayedError() {
   globalThis.__prismCloudError=null;
   if (alert?.isConnected && alert.matches('.drmLicenseError[role=alert]'))
     alert.querySelector('.gritter-close')?.click();
+}
+
+// Pause the site's own player. Its audio element is usually not part of
+// the page, so fall back to the transport button. The caller only asks
+// while Chromium reports that this tab is playing.
+function pauseNative() {
+  let paused=0;
+  for (const media of document.querySelectorAll('audio,video')) {
+    if (!media.paused) {media.pause();paused++}
+  }
+  if (paused) return 'media';
+  const control=document.querySelector('.playControls__play,.playControl');
+  // With Prism's bar active this button shows the protected song, so its
+  // class says nothing about the site's player.
+  if (!control || !(globalThis.__prismCloudBar?.active() || control.matches('.playing'))) return null;
+  control.click();
+  return 'button';
+}
+
+// Close the warnings SoundCloud stacks up while it skips through other
+// protected songs. Leave hidden ones and any that a pending press needs.
+function dismissSkipped() {
+  if (globalThis.__prismCloudClick || !globalThis.__prismCloudBar?.active()) return 0;
+  let closed=0;
+  for (const n of document.querySelectorAll('.drmLicenseError[role=alert]')) {
+    if (n.style?.display==='none') continue;
+    n.querySelector('.gritter-close')?.click();
+    closed++;
+  }
+  return closed;
 }
 
 function watchNotices(readTarget,installBar) {
@@ -224,18 +260,29 @@ async function downloadTrack(path) {
 
 function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) {
   const wc=tab.wc;
-  let serial=0,timer,skipUntil=0,skipCheck,sample,transition=false,armed=false,checkQueue;
+  let serial=0,timer,sample,transition=false,armed=false,checkQueue;
+  let guard=false,gestureAt=-Infinity,nativePlaying=false,quietTimer,tidy,mutedHere=false;
   const valid=()=>!wc.isDestroyed() && !tab.pendingURL && mainSite.test(tab.url) && wc.getURL()===tab.url;
   const current=()=>active() && valid();
   const bar=(fn,...args)=>evaluate(wc,'globalThis.__prismCloudBar?.'+fn+'('+args.map(a=>JSON.stringify(a)).join(',')+')');
   function cancel() {
     serial++;
-    skipUntil=0;
-    clearTimeout(skipCheck);
     clearTimeout(timer);
+  }
+  function unmute() {
+    if (!mutedHere) return;
+    mutedHere=false;
+    if (!wc.isDestroyed()) wc.setAudioMuted?.(false);
+  }
+  function endGuard() {
+    guard=false;
+    clearTimeout(quietTimer);
+    clearInterval(tidy);
+    unmute();
   }
   function stop() {
     cancel();
+    endGuard();
     armed=false;
     clearTimeout(checkQueue);
     clearTimeout(sample);
@@ -248,18 +295,44 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
     if (!main && current() && tab.ok) void evaluate(wc,call(retryNestedOffline));
   });
   wc.once('destroyed',stop);
-  function skipped() {
+  // After a protected song fails, SoundCloud skips ahead on its own. It
+  // can run through several more protected songs before one plays, which
+  // takes longer than any fixed delay. While the helper plays this tab's
+  // song, silence and pause every start the user did not ask for.
+  function quiet() {
     const audio=tab.protectedAudio;
-    if (!audio || !valid() || performance.now()>=skipUntil) return false;
-    // The site can attach the next track after the initial pause. React
-    // even to a silent intro, then recheck once its controls have updated.
-    void evaluate(wc,call(pauseSkipped));
-    clearTimeout(skipCheck);
-    skipCheck=setTimeout(()=>{
-      if (tab.protectedAudio===audio && valid()) void evaluate(wc,call(pauseSkipped));
-    },320);
-    skipCheck.unref();
+    if (!audio || !guard || !valid()) return false;
+    if (wc.setAudioMuted && !wc.isAudioMuted?.()) {
+      wc.setAudioMuted(true);
+      mutedHere=true;
+    }
+    let attempt=0;
+    clearTimeout(quietTimer);
+    async function run() {
+      if (tab.protectedAudio!==audio || !guard || !valid()) return;
+      if (!nativePlaying) return unmute();
+      // After three tries the tab stays muted until the helper closes.
+      if (attempt++>=3) return;
+      await evaluate(wc,call(pauseNative));
+      quietTimer=setTimeout(run,400);
+      quietTimer.unref();
+    }
+    // The tab is silent already. Give a pause that is under way a moment
+    // to report, so the transport button is never pressed twice.
+    quietTimer=setTimeout(run,250);
+    quietTimer.unref();
     return true;
+  }
+  function nativeStarted() {
+    nativePlaying=true;
+    const audio=tab.protectedAudio;
+    if (!audio) return inspectQueue();
+    // A press on a waveform, queue row or tile just before this start
+    // means the user picked something else on the page.
+    if (!guard || performance.now()-gestureAt<2500) {
+      endGuard();
+      audio.close();
+    } else quiet();
   }
   // Only watch for automatic handoffs in a queue started by a real
   // Play/Next gesture. Probe briefly around native media transitions.
@@ -283,13 +356,15 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
     checkQueue=setTimeout(()=>check(0),100);
     checkQueue.unref();
   }
-  wc.on('media-started-playing',()=>{
-    if (tab.protectedAudio) skipped();
-    else inspectQueue();
+  wc.on('media-started-playing',nativeStarted);
+  wc.on('media-paused',()=>{
+    nativePlaying=false;
+    if (tab.protectedAudio) unmute();
+    inspectQueue();
   });
-  wc.on('media-paused',inspectQueue);
-  wc.on('audio-state-changed',(_e,state)=>{
-    if (state?.audible && tab.protectedAudio && !skipped()) tab.protectedAudio.close();
+  // Electron reports the state on the event itself.
+  wc.on('audio-state-changed',(event,state)=>{
+    if ((state ?? event)?.audible && tab.protectedAudio && !mutedHere) nativeStarted();
   });
 
   async function advance(audio,direction,automatic=false) {
@@ -304,6 +379,7 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
       if (tab.protectedAudio!==audio) return;
       audio.close();
       tab.protectedAudio=null;
+      endGuard();
       player?.forget(tab);
       if (serial===id && valid() && generation===tab.generation) {
         if (publicTrack(hit?.url)) await start(hit,id,generation,true);
@@ -364,6 +440,7 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
         if (event==='ended') {
           void advance(audio,'next',true);
         } else if (event==='closed') {
+          endGuard();
           clearTimeout(sample);
           if (!transition && valid()) void bar('clear',audio.track);
           tab.protectedAudio=null;
@@ -371,10 +448,13 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
         } else if (event==='playing') {
           audio.confirmed=true;
           tab.playback?.soundCloudPlaying();
-          if (live()) {
-            skipped();
-            void evaluate(wc,call(dismissPlayedError));
-          }
+          if (live()) void evaluate(wc,call(dismissPlayedError));
+          if (nativePlaying) quiet();
+          clearInterval(tidy);
+          tidy=setInterval(()=>{
+            if (tab.protectedAudio===audio && valid()) void evaluate(wc,call(dismissSkipped));
+          },1500);
+          tidy.unref();
           wake?.();
         }
       });
@@ -395,7 +475,8 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
         return ok;
       };
       tab.protectedAudio=audio;
-      skipUntil=performance.now()+4000;
+      guard=true;
+      if (nativePlaying) quiet();
       place();
       clearTimeout(sample);
       sample=setTimeout(()=>refresh(audio),45);
@@ -417,6 +498,7 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
     const generation=tab.generation;
     const hit=await evaluate(wc,call(playTarget,JSON.stringify(point)));
     if (generation!==tab.generation || !current() || hit?.bar) return;
+    if (hit?.queue || hit?.native) gestureAt=performance.now();
     if (hit?.queue) {
       cancel();
       armed=true;
@@ -449,4 +531,4 @@ function soundCloudPageControls({tab,output,active,evaluate,place,player,wake}) 
   return {press,stop,cancel,download};
 }
 
-module.exports={soundCloudPageControls,playTarget,protectedNotice,retryNestedOffline,downloadTrack};
+module.exports={soundCloudPageControls,playTarget,protectedNotice,pauseNative,dismissSkipped,retryNestedOffline,downloadTrack};

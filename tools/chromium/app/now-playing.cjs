@@ -126,7 +126,7 @@ function nowPlaying({evaluate, online, emit, render}) {
       if (s) schedule(s,80);
     };
     tab.wc.on('media-started-playing',wake);
-    tab.wc.on('audio-state-changed',(_e,info)=>info?.audible ? wake() : changed());
+    tab.wc.on('audio-state-changed',(event,info)=>(info ?? event)?.audible ? wake() : changed());
     tab.wc.on('media-paused',()=>{
       const s=sessions.get(tab);
       if (s) s.stopped=true;

@@ -151,14 +151,18 @@ function page({enabled=false,notice=false,href=song,hitForm=false}={}) {
       sel.startsWith('.sound,')?row:null,
     matches:sel=>sel.startsWith('.sc-button-disabled')&&!enabled,
   };
+  const waveform={closest:sel=>sel.includes('.waveform')?waveform:null,matches:()=>false};
   const doc={location:new URL(site+'/stream'),activeElement:button,
-    elementFromPoint:(x,y)=>x===12&&y===6?button:null,
+    elementFromPoint:(x,y)=>x===12&&y===6?button:x===40&&y===6?waveform:null,
     querySelectorAll:sel=>sel.startsWith('.drmLicenseError')?notices:[],
     querySelector:sel=>sel==='.playControl.playing'?{click:()=>events.push('stop skip')}:
+      sel==='.playControls__play,.playControl'?{matches:()=>true,click:()=>events.push('pause site player')}:
       sel.includes('sliderWrapper')?{getAttribute:k=>k==='aria-valuenow'?'25':'100'}:null};
   const context={document:doc,location:doc.location,URL};
+  let muted=false;
   const wc=Object.assign(new EventEmitter(),{getURL:()=>doc.location.href,getZoomFactor:()=>2,
-    isDestroyed:()=>false,isCurrentlyAudible:()=>false});
+    isDestroyed:()=>false,isCurrentlyAudible:()=>false,isAudioMuted:()=>muted,
+    setAudioMuted(on){muted=on;events.push(on?'mute tab':'unmute tab')}});
   const tab={wc,generation:1,url:wc.getURL()};
   let active=true;
   const controller=soundCloudPageControls({tab,active:()=>active,place:()=>events.push('placed'),
@@ -181,9 +185,12 @@ test('clicking the failed track stops auto-skip and hands off exactly once',asyn
   h.tab.protectedAudio.started();
   await h.controller.press(click);
   assert.deepEqual(h.events.slice(-2),['wake','pause']);
-  h.tab.wc.emit('audio-state-changed',{}, {audible:true});
-  assert.equal(h.tab.protectedAudio,null);
-  assert.deepEqual(h.events.slice(-2),['closed','forget']);
+  // The site starting its own audio never closes the song the user chose.
+  h.tab.wc.emit('audio-state-changed',{audible:true});
+  assert.ok(h.tab.protectedAudio);
+  assert.equal(h.events.at(-1),'mute tab');
+  h.tab.wc.emit('destroyed');
+  assert.deepEqual(h.events.slice(-3),['unmute tab','closed','forget']);
 });
 
 test('a later DRM notice follows the clicked row, never a preexisting alert',async t=>{
@@ -218,18 +225,57 @@ test('a sign-in prompt cannot replace the original Play target during a trusted 
   assert.equal(h.tab.protectedAudio,null);
 });
 
-test('a late automatic skip is stopped and a later intentional play takes over',async t=>{
+test('automatic skips are silenced and paused however late, and an intentional play takes over',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
+  const turn=()=>new Promise(resolve=>setImmediate(resolve));
+  const h=page({notice:true});
+  await h.controller.press(click);
+  const count=name=>h.events.filter(e=>e===name).length;
+  // SoundCloud can skip through other protected songs for a long time
+  // before one plays. Each start is muted at once and then paused.
+  for (const wait of [300,60000,600000]) {
+    t.mock.timers.tick(wait);
+    h.tab.wc.emit('media-started-playing');
+    assert.equal(h.events.at(-1),'mute tab');
+    t.mock.timers.tick(260);
+    await turn();
+    assert.equal(h.events.at(-1),'pause site player');
+    h.tab.wc.emit('media-paused');
+    assert.equal(h.events.at(-1),'unmute tab');
+    assert.ok(h.tab.protectedAudio);
+  }
+  assert.equal(count('pause site player'),3);
+  // A pause that is already under way is not pressed a second time.
+  h.tab.wc.emit('media-started-playing');
+  h.tab.wc.emit('media-paused');
+  t.mock.timers.tick(700);
+  await turn();
+  assert.equal(count('pause site player'),3);
+  // An ordinary click on the page does not hand playback back to the site.
+  await h.controller.press({...click,x:0});
+  h.tab.wc.emit('media-started-playing');
+  assert.ok(h.tab.protectedAudio);
+  t.mock.timers.tick(260);
+  await turn();
+  h.tab.wc.emit('media-paused');
+  // Clicking another song's waveform does.
+  await h.controller.press({...click,x:80});
+  h.tab.wc.emit('media-started-playing');
+  assert.equal(h.tab.protectedAudio,null);
+  assert.deepEqual(h.events.slice(-2),['closed','forget']);
+});
+
+test('a site player that will not pause stays muted until the protected song closes',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const turn=()=>new Promise(resolve=>setImmediate(resolve));
   const h=page({notice:true});
   await h.controller.press(click);
   h.tab.wc.emit('media-started-playing');
-  h.tab.wc.emit('audio-state-changed',{}, {audible:true});
-  t.mock.timers.tick(340);
-  assert.equal(h.events.at(-1),'stop skip');
-  assert.ok(h.tab.protectedAudio);
-  await h.controller.press({...click,x:0});
-  h.tab.wc.emit('audio-state-changed',{}, {audible:true});
-  assert.equal(h.tab.protectedAudio,null);
+  for (let i=0;i<8;i++) {t.mock.timers.tick(450);await turn();}
+  assert.equal(h.events.filter(e=>e==='pause site player').length,3);
+  assert.equal(h.tab.wc.isAudioMuted(),true);
+  h.tab.protectedAudio.close();
+  assert.equal(h.tab.wc.isAudioMuted(),false);
 });
 
 test('only the matching protected warning closes after confirmed progress',async()=>{
@@ -369,4 +415,24 @@ test('the widget uses the tab level, restores mute and closes on request',()=>{
   assert.equal(snapshot().closed,true);
   assert.equal(!!snapshot().finished,false);
   assert.deepEqual(calls,[30,'play',42,0,42,54000,'pause']);
+});
+
+test('the site player pauses through its media element when the page has one, and skipped warnings close',()=>{
+  const {pauseNative,dismissSkipped}=require('../tools/chromium/app/soundcloud-page.cjs');
+  const log=[];
+  const media={paused:false,pause(){this.paused=true;log.push('media')}};
+  const hidden={style:{display:'none'},querySelector:()=>({click:()=>log.push('hidden')})};
+  const shown={style:{},querySelector:()=>({click:()=>log.push('closed')})};
+  const context={document:{
+    querySelectorAll:sel=>sel==='audio,video'?[media]:[hidden,shown],
+    querySelector:()=>({matches:()=>true,click:()=>log.push('button')})},
+    __prismCloudBar:{active:()=>true}};
+  context.globalThis=context;
+  assert.equal(runInNewContext('('+pauseNative+')()',context),'media');
+  // Nothing left playing in the page: only then is the button pressed.
+  assert.equal(runInNewContext('('+pauseNative+')()',context),'button');
+  assert.equal(runInNewContext('('+dismissSkipped+')()',context),1);
+  context.__prismCloudClick={};
+  assert.equal(runInNewContext('('+dismissSkipped+')()',context),0);
+  assert.deepEqual(log,['media','button','closed']);
 });

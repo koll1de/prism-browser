@@ -80,10 +80,11 @@ function playback(wc) {
     } else silence();
   }
   wc.on('media-started-playing',()=>{running=true});
-  wc.on('audio-state-changed',(_event,state) => {
+  // Electron reports the state on the event itself.
+  wc.on('audio-state-changed',(event,state) => {
     if (!continuing) return;
     clearTimeout(quiet);
-    if (!state?.audible) {
+    if (!(state ?? event)?.audible) {
       // Silence in a track or a short rebuffer should not stall its player.
       checkSilence(15000);
     }
