@@ -49,13 +49,13 @@ async function checkPrivacy() {
   await installPrivacyHeaders(ses);
   const win = new BrowserWindow({show:false,webPreferences:{...webPreferences,session:ses,offscreen:true}});
   const wc = win.webContents;
-  let selected = true;
+  let selected = true, block = null;
   const shield = installShield({
     session:ses, online:() => true, benchmark:url, emit() {},
     getSource:id => selected && id === wc.id ? {tab:1,url} : undefined,
     send(msg) {
       if (msg.cmd !== 'check') return false;
-      queueMicrotask(() => shield.decision({id:msg.id,block:null}));
+      queueMicrotask(() => shield.decision({id:msg.id,block}));
       return true;
     },
   });
@@ -66,8 +66,12 @@ async function checkPrivacy() {
     assert.equal(seen.get('/active')?.['sec-gpc'],'1');
     assert.equal(seen.get('/active')?.cookie,'login=fixture');
     selected = false;
-    assert.equal(await fetchPath('background'),false);
-    assert.equal(seen.has('/background'),false);
+    // Requests without a tab, such as workers, load through the same filter.
+    assert.equal(await fetchPath('background'),true);
+    block = 0;
+    assert.equal(await fetchPath('blocked'),false);
+    assert.equal(seen.has('/blocked'),false);
+    block = null;
     selected = true;
     assert.equal(await fetchPath('resumed'),true);
     fs.appendFileSync(report,'Local privacy check passed\n');

@@ -48,6 +48,7 @@ DNS lookups go to Quad9 over HTTPS, so the router and internet provider can't re
 - Right-click a page and choose **Pick a colour** to sample any pixel on screen. The hex value goes to the clipboard. The page never sees it.
 - The Downloads panel can send this session's downloads to another folder, for example a project folder. Prism forgets it when it closes. YouTube clips made with the Rust helper still go to Downloads.
 - The shield panel shows the camera, microphone, location and notification answers you gave the open site, with a button to reset them. **Forget this site** deletes its cookies and stored data and signs you out there.
+- Some TikTok edits are saved with the file's index at the end, and TikTok's web player answers "We're having trouble playing this video". Prism then plays the post's file directly in the same place. For a post opened from a feed or profile it requests that post's page from TikTok to find the file.
 - A sign-in page cannot open the Windows passkey dialog on its own. Electron has no passkey autofill list, so pages are told that list is unavailable. A "Sign in with a passkey" button still opens the dialog.
 - Not supported by this engine: Widevine video and music (Netflix, Spotify, Disney+, Prime Video). Electron ships without it.
 - WebRTC calls use the default public network interface. Pages cannot read local network addresses.

@@ -112,7 +112,6 @@ function installSync(detect) {
     picture.style.cssText='display:block;width:100%;height:100%;pointer-events:none';
     picture.disablePictureInPicture=video.disablePictureInPicture;
     picture.playsInline=true;
-    picture.crossOrigin='anonymous';
     picture.muted=true;
     picture.volume=0;
     picture.preload='auto';
@@ -138,7 +137,7 @@ function installSync(detect) {
     observer.observe(video);
     events.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
     place();
-    let pending=false, source=0, waiting=false, lastSeek=-Infinity, trim=0, parked=false;
+    let pending=false, source=0, cookies=true, waiting=false, lastSeek=-Infinity, trim=0, parked=false;
     function next() {
       if (active!==session) return;
       session.ready=false;
@@ -147,7 +146,12 @@ function installSync(detect) {
         rejected.set(video,session.src);
         return dispose();
       }
-      picture.src=choices[source++];
+      // TikTok's own hosts refuse the file without its cookies. Its CDN can
+      // refuse a request that has them. Try both before the next address.
+      picture.crossOrigin=cookies ? 'use-credentials' : 'anonymous';
+      picture.src=choices[source];
+      if (!cookies) source++;
+      cookies=!cookies;
     }
     function sync() {
       if (active!==session) return;

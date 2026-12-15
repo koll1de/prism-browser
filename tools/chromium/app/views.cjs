@@ -7,6 +7,7 @@ const {playback} = require('./playback.cjs');
 const {createPlayer} = require('./player-window.cjs');
 const {pageStyle} = require('./page-style.cjs');
 const {tiktokSync} = require('./tiktok-sync.cjs');
+const {tiktokRescue} = require('./tiktok-rescue.cjs');
 const {installVideoMenu} = require('./video-menu.cjs');
 
 // Keep the shell's fixed exit control outside the native site's input area.
@@ -223,6 +224,7 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     function syncPicture() {
       if (!benchmark && live(t) && /^https:\/\/(?:(?:www|m)\.)?tiktok\.com\//i.test(t.url)) {
         void evaluate(wc,tiktokSync);
+        void evaluate(wc,tiktokRescue);
       }
     }
     wc.on('dom-ready',syncPicture);
