@@ -2728,6 +2728,7 @@ document.addEventListener('contextmenu',e=>{
   const openNew=entry=>{
     if (!entry) return;
     closePops();snapshot();const t=makeTab(entry.s,entry.q);
+    if(entry.private)t.private=true;
     tabs.push(t);cur=t.id;remember(t);load(t)
   };
   if(tab){

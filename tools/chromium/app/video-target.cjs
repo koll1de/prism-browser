@@ -5,6 +5,49 @@
 function listenForVideo(preview) {
   if (globalThis.__prismVideoTarget) return;
   let selection, serial = 0, closePicker;
+  // Frame length per video, measured while it plays, and A-B loop sections.
+  const frames = new WeakMap(), sections = new WeakMap();
+  function measure(v) {
+    if (frames.has(v) || !v.requestVideoFrameCallback) return;
+    frames.set(v, 0);
+    let last, best = Infinity, count = 0;
+    const tick = (_now, meta) => {
+      const step = last === undefined ? 0 : meta.mediaTime - last;
+      last = meta.mediaTime;
+      if (step > 0.004 && step < 0.2) best = Math.min(best, step);
+      if (++count < 12) v.requestVideoFrameCallback(tick);
+      else if (best < Infinity) frames.set(v, best);
+      else frames.delete(v);
+    };
+    v.requestVideoFrameCallback(tick);
+  }
+  function step(v, direction) {
+    if (!v.paused) v.pause();
+    const length = frames.get(v) || 1 / 30;
+    const end = Number.isFinite(v.duration) ? v.duration : Infinity;
+    v.currentTime = Math.min(end, Math.max(0, v.currentTime + direction * length));
+    return true;
+  }
+  function section(v, edge) {
+    const time = v.currentTime;
+    const old = sections.get(v) || {start:0, end:null};
+    const next = edge === 'start' ? {start:time, end:old.end !== null && old.end > time ? old.end : null}
+      : {start:old.start < time ? old.start : 0, end:time};
+    if (!sections.has(v)) {
+      // Jump back at the end of the section, on every painted frame when
+      // the browser can report them, otherwise on each time update.
+      const check = () => {
+        const range = sections.get(v);
+        if (range && range.end !== null && !v.paused && v.currentTime >= range.end) v.currentTime = range.start;
+      };
+      const frame = () => { if (sections.has(v)) { check(); v.requestVideoFrameCallback(frame); } };
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(frame);
+      v.addEventListener('timeupdate', check);
+    }
+    sections.set(v, next);
+    if (edge === 'start' && v.currentTime !== time) v.currentTime = time;
+    return true;
+  }
 
   // elementsFromPoint lists covered elements too. Keep site links and cards
   // on top of a background video clickable, including when the picture itself
@@ -178,14 +221,22 @@ function listenForVideo(preview) {
     switch (name) {
       case 'take':
         s.used=true;
+        if (!v.paused) measure(v);
         return {id:s.id, src:!s.stream && !v.mediaKeys && s.src.length<=16384 ? s.src : '',
           loop:v.loop, controls:v.controls, live:v.duration===Infinity || !!s.stream,
           frame:!v.mediaKeys && v.readyState>=2 && v.videoWidth>0,
+          time:Number.isFinite(v.currentTime) ? v.currentTime : 0,
+          section:sections.get(v) || null, step:!s.stream && Number.isFinite(v.duration),
           download:!v.mediaKeys && !v.controlsList?.contains('nodownload'),
           pip, canPip:pip || (document.pictureInPictureEnabled && !v.disablePictureInPicture &&
             !screen.disablePictureInPicture && screen.readyState>=1 && screen.videoWidth>0 && !!screen.requestPictureInPicture)};
       case 'check': return true;
       case 'loop': v.loop=!v.loop; return true;
+      case 'frameBack': return step(v, -1);
+      case 'frameNext': return step(v, 1);
+      case 'loopStart': return section(v, 'start');
+      case 'loopEnd': return section(v, 'end');
+      case 'loopClear': return sections.delete(v);
       case 'controls': v.controls=!v.controls; return true;
       case 'pip':
         if (pip) await document.exitPictureInPicture();

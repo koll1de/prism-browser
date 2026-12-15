@@ -111,7 +111,7 @@
           previous.q === live.get(t.id)?.url) t.back.pop();
       pending.set(t.id, 0);
       Object.assign(state(t.id), { url: t.q, loading: true });
-      send({ cmd: 'load', tab: t.id, url: t.q });
+      send({ cmd: 'load', tab: t.id, url: t.q, ...(t.private ? { private: true } : {}) });
     }
     draw();
   };
@@ -199,6 +199,15 @@
     return vpn && t.s==='web' &&
       /^https:\/\/(?:(?:www|secure)\.)?soundcloud\.com\//i.test(live.get(t.id)?.url || '');
   }
+  // Permissions this site was given, with a way to take them back.
+  let siteAsked = 0;
+  function drawSite(permissions) {
+    const note = $('#sitePerms');
+    if (!note) return;
+    const list = Array.isArray(permissions) ? permissions : [];
+    note.textContent = list.map(p => p.name + (p.allowed ? ': allowed' : ': blocked')).join('. ');
+    note.hidden = $('#resetPerms').hidden = !list.length;
+  }
   const baseDrawProtection = drawProtection;
   drawProtection = () => {
     baseDrawProtection(sessionBlocked);
@@ -210,8 +219,15 @@
         if (!checks.hidden) $('#checkReason').hidden = !live.get(current().id)?.checkBlocked;
       }
       if (host && vpn && disabledHosts.has(host)) {
-        $('#shH').textContent = 'Extra ad and tracker lists are off for ' + host +
-          '. Built-in privacy and threat checks remain on.';
+        $('#shH').textContent = 'Ad and tracker blocking is off for ' + host +
+          '. Threat checks remain on.';
+      }
+      const web = vpn && current().s === 'web';
+      if ($('#forgetSite')) $('#forgetSite').hidden = !web;
+      if (!web) drawSite([]);
+      else if (activePop === $('#shieldP') && Date.now() - siteAsked > 1000) {
+        siteAsked = Date.now();
+        send({cmd:'site_info', tab:current().id});
       }
     }
   };
@@ -230,14 +246,15 @@
     if (text) text.textContent = blockedRequests(sessionBlocked) + ' this session';
   }
 
-  // Session restore is opt-in. It stores URLs locally without page contents.
+  // Open tabs come back after a restart. Prism stores their addresses on this
+  // device, never page contents. The Memory saver panel can switch it off.
   let mode = getLocal('memoryMode', 'off');
   if (!['balanced', 'gaming'].includes(mode)) mode = 'off';
-  let restore = getLocal('restoreTabs', false) === true;
+  let restore = getLocal('restoreTabs', true) !== false;
   let saved = '';
   function saveTabs() {
     if (!restore) return;
-    const urls = sessionURLs(tabs.filter(t => t.s === 'web').map(t => t.q));
+    const urls = sessionURLs(tabs.filter(t => t.s === 'web' && !t.private).map(t => t.q));
     const key = JSON.stringify(urls);
     if (key !== saved) {
       saveLocal('openTabs', urls);
@@ -336,9 +353,56 @@
       }
     }, 15000);
   }
+  // Private tabs: in-memory cookies and storage, no history, not restored
+  // after a restart and not offered by Reopen closed tab.
+  paths.private = '<path d="M2.5 11h19"/><path d="M5 11l1.6-5.2A1.5 1.5 0 0 1 8 4.8h8a1.5 1.5 0 0 1 1.4 1L19 11"/>' +
+    '<circle cx="7" cy="16" r="3"/><circle cx="17" cy="16" r="3"/><path d="M10 16c1.3-.8 2.7-.8 4 0"/>';
+  function newPrivateTab() {
+    if (!window.prismHost) return;
+    closePops();
+    snapshot();
+    const t = makeTab();
+    t.private = true;
+    tabs.push(t);
+    cur = t.id;
+    draw();
+    $('#q')?.focus();
+  }
+  if (window.prismHost) {
+    $('#menuP [data-action="new"]').insertAdjacentHTML('afterend',
+      '<button id="privateTab" aria-keyshortcuts="Control+Shift+N">' + icon('private') + 'New private tab</button>');
+    $('#privateTab').onclick = newPrivateTab;
+  }
+  const baseRemember = remember;
+  remember = function (t) {
+    if (!t.private) baseRemember(t);
+  };
+  const baseCloseTab = closeTab;
+  closeTab = function (id) {
+    const t = tabs.find(x => x.id === id);
+    baseCloseTab(id);
+    if (!t?.private) return;
+    const i = closed.indexOf(t);
+    if (i >= 0) closed.splice(i, 1);
+    if (!tabs.some(x => x.private)) send({ cmd: 'private_end' });
+  };
   const renderTabs = drawTabs;
   drawTabs = function () {
     renderTabs();
+    for (const t of tabs) {
+      if (!t.private) continue;
+      const hit = $('#tab-' + t.id);
+      if (!hit) continue;
+      const el = hit.closest('.tab');
+      el.classList.add('private');
+      const gem = el.querySelector?.('.gem');
+      if (gem && el.dataset.ic !== 'private') {
+        el.dataset.ic = 'private';
+        gem.innerHTML = icon('private');
+      }
+      hit.dataset.tip = 'Private: ' + hit.dataset.tip;
+      hit.setAttribute('aria-label', hit.dataset.tip);
+    }
     for (const t of tabs) {
       if (t.s !== 'web' || cur === t.id || views.handle(t.id)) continue;
       const hit = $('#tab-' + t.id);
@@ -577,6 +641,21 @@
 
   // Only a completed clean scan enables Reveal. All messages are plain text.
   const media = prismMediaUI(send);
+  // Downloads go to a folder picked for this session, or to Downloads.
+  if (window.prismHost) {
+    $('#dlP h2').insertAdjacentHTML('afterend',
+      '<div class="switchRow"><span id="folderName">Save to Downloads</span>' +
+      '<span><button type="button" class="btn" id="pickFolder">Change</button> ' +
+      '<button type="button" class="btn" id="resetFolder" hidden>Use Downloads</button></span></div>');
+    $('#pickFolder').onclick = () => send({cmd:'download_folder', action:'pick'});
+    $('#resetFolder').onclick = () => send({cmd:'download_folder', action:'reset'});
+  }
+  function showFolder(path) {
+    const name = typeof path === 'string' && path ? path.split('\\').filter(Boolean).pop() : '';
+    $('#folderName').textContent = name ? 'Save to ' + name : 'Save to Downloads';
+    $('#folderName').title = name ? path : '';
+    $('#resetFolder').hidden = !name;
+  }
   let scannerShown = false;
   function showScanner(msg) {
     if (!window.prismHost) return;
@@ -610,12 +689,12 @@
   $('#shieldP h2').insertAdjacentHTML('afterend',
     '<p class="note" role="status" id="filterStatus" data-warning="true">Loading protection lists…</p>');
   if (window.prismHost) {
-    $('#siteSwitch span').textContent = 'Use extra ad and tracker lists';
-    $('#shSw').setAttribute('aria-label', 'Use extra ad and tracker lists on this site');
+    $('#siteSwitch span').textContent = 'Block ads and trackers on this site';
+    $('#shSw').setAttribute('aria-label', 'Block ads and trackers on this site');
     $('#shieldP h2').insertAdjacentHTML('afterend',
       '<div id="soundCloudChecks" hidden><p id="checkReason" class="note" role="status" hidden>SoundCloud verification was blocked.</p><div class="actions">' +
       '<button type="button" class="btn" id="retrySoundCloud" aria-describedby="checkInfo">Retry SoundCloud sign-in</button></div>' +
-      '<p class="note" id="checkInfo">Reloads this tab with DataDome for 5 minutes. It can collect device information.</p></div>');
+      '<p class="note" id="checkInfo">Reloads this tab without cached files. SoundCloud\'s bot check (DataDome) stays allowed and can collect device information.</p></div>');
     $('#retrySoundCloud').onclick=()=>{
       if (!soundCloudTab()) return;
       const tab=current().id;
@@ -627,6 +706,20 @@
       '<p>Background audio can play. Other background blocks don’t count as trackers.</p>' +
       '<p id="listSources">Updates share your IP with easylist.to, ublockorigin.github.io and malware-filter.gitlab.io.</p></details>' +
       '<div class="actions"><button type="button" class="btn" id="updateLists" aria-describedby="listSources">Update protection lists</button></div>');
+    $('#shieldP').insertAdjacentHTML('beforeend',
+      '<p class="note" id="sitePerms" role="status" hidden></p>' +
+      '<div class="actions"><button type="button" class="btn" id="resetPerms" hidden>Reset permissions</button>' +
+      '<button type="button" class="btn" id="forgetSite">Forget this site</button></div>');
+    $('#forgetSite').onclick = () => {
+      const t = current();
+      if (t.s !== 'web') return;
+      closePops();
+      send({cmd:'forget', tab:t.id});
+    };
+    $('#resetPerms').onclick = () => {
+      const t = current();
+      if (t.s === 'web') send({cmd:'reset_permissions', tab:t.id});
+    };
     $('#updateLists').onclick = () => {
       if (!vpn) return toast('Resume browsing before updating lists.');
       const button = $('#updateLists');
@@ -674,6 +767,72 @@
     const b = e.target.closest('[data-file]');
     if (b) send({ cmd: 'open_download', id: downloads[+b.dataset.file].id });
   };
+
+  // Find in page (Ctrl+F). The address bar turns into the search field, so
+  // the window gets no extra bar. Enter goes to the next match, Shift+Enter
+  // to the previous one, Escape closes.
+  const find = {on:false, tab:0, text:''};
+  $('#star').insertAdjacentHTML('beforebegin',
+    '<span id="findN" role="status" hidden style="flex:none;padding-inline:10px;opacity:.62;white-space:nowrap"></span>');
+  function findRun(next, forward = true) {
+    if (find.text) return send({cmd:'find', tab:find.tab, text:find.text, forward, next});
+    $('#findN').textContent = '';
+    send({cmd:'find_stop', tab:find.tab});
+  }
+  function findStart() {
+    const t = current(), field = $('#omni');
+    if (t.s !== 'web' || !vpn) return;
+    if (!find.on) {
+      find.on = true;
+      find.tab = t.id;
+      field.placeholder = 'Find on this page';
+      field.setAttribute('aria-label', 'Find on this page');
+      $('#star').hidden = true;
+      $('#findN').hidden = false;
+      $('#findN').textContent = '';
+    }
+    field.value = find.text;
+    field.focus();
+    field.select();
+    if (find.text) findRun(false);
+  }
+  function findEnd(keep) {
+    if (!find.on) return;
+    find.on = false;
+    send({cmd:'find_stop', tab:find.tab, keep});
+    const field = $('#omni');
+    field.placeholder = 'Search or enter an address';
+    field.setAttribute('aria-label', 'Address and search');
+    $('#star').hidden = false;
+    $('#findN').hidden = true;
+    field.value = current().address ?? info(current()).u;
+  }
+  // These run before the address bar's own handlers and keep typed search
+  // text from being treated as an address.
+  $('#omniF').addEventListener('input', e => {
+    if (!find.on) return;
+    e.stopImmediatePropagation();
+    find.text = $('#omni').value.slice(0, 256);
+    findRun(false);
+  }, true);
+  $('#omniF').addEventListener('submit', e => {
+    if (!find.on) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  $('#omniF').addEventListener('keydown', e => {
+    if (!find.on || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Enter') return findRun(true, !e.shiftKey);
+    findEnd(false);
+    $('#omni').blur();
+  }, true);
+  $('#omniF').addEventListener('blur', e => {
+    if (!find.on || e.target !== $('#omni')) return;
+    e.stopImmediatePropagation();
+    findEnd(true);
+  }, true);
 
   window.__prism = {
     on(msg) {
@@ -742,6 +901,8 @@
       } else if (msg.evt === 'popup') {
         snapshot();
         const t = makeTab('web', msg.url);
+        // A link from a private tab opens privately too.
+        if (msg.private === true) t.private = true;
         tabs.push(t);
         if (msg.foreground === false) { drawTabs(); return }
         cur = t.id;
@@ -759,6 +920,17 @@
         if (!activePop) togglePanel('shieldP',$('#shieldBtn'));
       } else if (msg.evt === 'soundCloudBusy') {
         toast('Wait for SoundCloud to finish loading, then retry sign-in.');
+      } else if (msg.evt === 'found') {
+        if (find.on && msg.tab === find.tab) {
+          $('#findN').textContent = msg.of ? msg.at + ' of ' + msg.of : 'No matches';
+        }
+      } else if (msg.evt === 'folder') {
+        showFolder(msg.path);
+        toast(msg.path ? 'Downloads now go to ' + msg.path.split('\\').filter(Boolean).pop() : 'Saving to Downloads again');
+      } else if (msg.evt === 'site') {
+        if (msg.tab === current().id) drawSite(msg.permissions);
+      } else if (msg.evt === 'note') {
+        toast(String(msg.message || '').slice(0, 160));
       } else if (msg.evt === 'videoNote') {
         media.note(msg.message);
       } else if (msg.evt === 'media') {
@@ -849,7 +1021,10 @@
             if (tabs.length > 1) selectTab(tabs[(index + step + tabs.length) % tabs.length].id);
             break;
           }
+          case 'find': findStart(); break;
+          case 'private_tab': newPrivateTab(); break;
           case 'focus_address': {
+            findEnd(false);
             const field = current().s === 'newtab' ? $('#q') : $('#omni');
             field?.focus();
             field?.select();

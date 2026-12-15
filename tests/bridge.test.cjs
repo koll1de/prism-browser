@@ -27,7 +27,7 @@ function harness(settings = {}, chromium = false) {
         toggleAttribute(k, v) { this[k] = v },
         classList: { add() {}, contains(){return false;} }, setAttribute(k, v) { this.attributes[k] = v },
         append() {}, addEventListener(type, fn) { this['on' + type] = fn }, removeAttribute(k) { delete this.attributes[k] },
-        insertAdjacentHTML() {}, closest() { return this },
+        insertAdjacentHTML() {}, closest() { return this }, focus() {}, select() {}, blur() {},
         getBoundingClientRect: () => ({ top: 80, left: 0, right: 1200, width: 1200, height: 600 }),
       });
     }
@@ -53,7 +53,7 @@ function harness(settings = {}, chromium = false) {
     saveLocal: (k, v) => { settings[k] = v },
     localStorage: { removeItem: k => { delete settings[k.slice('prism.v1.'.length)] } },
     downloads: [], vpn: true, sites: { web: {} }, disabledHosts: new Set(), prefs:{scrollbar:'prism'},
-    icon: s => s, displayURL: url => url.href, content() {}, info() { return { b: [0, 0, 0] } },
+    icon: s => s, paths: {}, displayURL: url => url.href, content() {}, info() { return { b: [0, 0, 0] } },
     draw() { host.drawTabs(); host.drawNav() }, drawNav() { host.drawProtection() }, drawTabs() {},
     drawDownloads() {
       rows.length = 0;
@@ -724,4 +724,106 @@ test('shortcuts focus the visible search field, wrap through tabs and reopen clo
   h.$('#edit').open=true;
   shortcut('close_tab');
   assert.equal(ctx.tabs.length,3);
+});
+
+test('Ctrl+F turns the address bar into a page search and Escape gives it back', () => {
+  const h = harness({}, true);
+  const field = h.$('#omni'), form = h.$('#omniF'), count = h.$('#findN');
+  Object.assign(field, {value:'', focus() {}, select() {}, blur() {}});
+  const key = (name, shiftKey = false) => {
+    const e = {key:name, shiftKey, stopped:false, preventDefault() {}, stopImmediatePropagation() { this.stopped = true; }};
+    form.onkeydown(e);
+    return e.stopped;
+  };
+  // On Home there is no page to search.
+  h.send({evt:'shortcut', action:'find'});
+  assert.equal(h.last('find'), undefined);
+  h.send({evt:'popup', url:'https://example.org/'});
+  const tab = h.host.current().id;
+  field.value = 'https://example.org/';
+  h.send({evt:'shortcut', action:'find'});
+  assert.equal(field.placeholder, 'Find on this page');
+  assert.equal(field.value, '');
+  assert.equal(h.$('#star').hidden, true);
+  field.value = 'prism';
+  form.oninput({stopImmediatePropagation() {}});
+  const native = h.last('find').tab;
+  assert.deepEqual(h.last('find'), {cmd:'find', tab:native, text:'prism', forward:true, next:false});
+  h.send({evt:'found', tab:native, at:1, of:3});
+  assert.equal(count.textContent, '1 of 3');
+  assert.equal(key('Enter', true), true);
+  assert.deepEqual(h.last('find'), {cmd:'find', tab:native, text:'prism', forward:false, next:true});
+  h.send({evt:'found', tab:native, at:0, of:0});
+  assert.equal(count.textContent, 'No matches');
+  // Typing in the search never navigates.
+  let prevented = false;
+  form.onsubmit({preventDefault() { prevented = true; }, stopImmediatePropagation() {}});
+  assert.equal(prevented, true);
+  assert.equal(key('Escape'), true);
+  assert.deepEqual(h.last('find_stop'), {cmd:'find_stop', tab:native, keep:false});
+  assert.equal(field.placeholder, 'Search or enter an address');
+  assert.equal(h.$('#star').hidden, false);
+  // With the search closed, the address bar's own keys work again.
+  assert.equal(key('Enter'), false);
+  assert.equal(h.host.current().id, tab);
+});
+
+test('the shield panel offers Forget this site and shows permissions the site was given', () => {
+  const h = harness({}, true);
+  h.send({evt:'popup', url:'https://meet.example/'});
+  h.host.togglePanel('shieldP');
+  h.host.drawProtection();
+  const native = h.last('site_info').tab;
+  assert.equal(h.$('#forgetSite').hidden, false);
+  h.send({evt:'site', tab:native, permissions:[{name:'Camera or microphone', allowed:true}, {name:'Location', allowed:false}]});
+  assert.equal(h.$('#sitePerms').textContent, 'Camera or microphone: allowed. Location: blocked');
+  assert.equal(h.$('#resetPerms').hidden, false);
+  h.$('#resetPerms').onclick();
+  assert.deepEqual(h.last('reset_permissions'), {cmd:'reset_permissions', tab:native});
+  h.send({evt:'site', tab:native, permissions:[]});
+  assert.equal(h.$('#sitePerms').hidden, true);
+  assert.equal(h.$('#resetPerms').hidden, true);
+  h.$('#forgetSite').onclick();
+  assert.deepEqual(h.last('forget'), {cmd:'forget', tab:native});
+  assert.equal(h.host.activePop, null);
+});
+
+test('open tabs come back after a restart unless the user switched it off', () => {
+  const settings = {openTabs:['https://first.test/', 'https://second.test/a?b=1']};
+  const h = harness(settings, true);
+  assert.deepEqual(h.host.tabs.filter(t => t.s === 'web').map(t => t.q), ['https://first.test/', 'https://second.test/a?b=1']);
+  assert.equal(h.$('#restoreTabs').attributes['aria-checked'], 'true');
+  const off = {restoreTabs:false, openTabs:['https://first.test/']};
+  const h2 = harness(off, true);
+  assert.equal(h2.host.tabs.filter(t => t.s === 'web').length, 0);
+  assert.equal(h2.$('#restoreTabs').attributes['aria-checked'], 'false');
+});
+
+test('private tabs load privately, leave no history or restore entry, and end with a clean-up', () => {
+  const settings = {};
+  const h = harness(settings, true);
+  h.send({evt:'shortcut', action:'private_tab'});
+  const t = h.host.current();
+  assert.equal(t.private, true);
+  t.s = 'web'; t.q = 'https://mail.example/inbox';
+  h.host.load(t);
+  assert.equal(h.last('load').private, true);
+  // A link opened from it is private as well, a normal popup is not.
+  h.send({evt:'popup', url:'https://mail.example/message', private:true});
+  assert.equal(h.host.current().private, true);
+  h.send({evt:'popup', url:'https://news.example/'});
+  assert.equal(h.host.current().private, undefined);
+  h.flush();
+  assert.deepEqual(settings.openTabs, ['https://news.example/']);
+  // Closing private tabs keeps them out of Reopen closed tab.
+  const privateIds = h.host.tabs.filter(x => x.private).map(x => x.id);
+  h.host.closeTab(privateIds[0]);
+  assert.equal(h.last('private_end'), undefined);
+  h.host.closeTab(privateIds[1]);
+  assert.deepEqual(h.last('private_end'), {cmd:'private_end'});
+  assert.ok(!h.host.closed.some(x => x.private));
+  // Closing a normal tab does not end anything.
+  const count = h.commands.filter(c => c.cmd === 'private_end').length;
+  h.host.closeTab(h.host.tabs.find(x => x.s === 'web').id);
+  assert.equal(h.commands.filter(c => c.cmd === 'private_end').length, count);
 });

@@ -6,7 +6,8 @@ const os = require('node:os');
 const SHELL = 'prism-ui://shell/index.html?native=1';
 const isId = n => Number.isInteger(n) && n > 0 && n <= 0xffffffff;
 const text = (s, max) => typeof s === 'string' && s.length <= max;
-const tabCommands = new Set(['stop', 'back', 'forward', 'soundcloud_checks', 'soundcloud_download']);
+const tabCommands = new Set(['stop', 'back', 'forward', 'soundcloud_checks', 'soundcloud_download',
+  'forget', 'site_info', 'reset_permissions']);
 const requests = new Set(['probe_idle', 'probe_media', 'play_tiktok', 'stop_tiktok', 'pin_preview', 'unpin_preview']);
 
 function webURL(value, benchmark = null) {
@@ -28,6 +29,8 @@ function command(message, benchmark = null) {
   if (cmd === 'ready') return {cmd};
   if (cmd === 'refresh_lists' && !benchmark) return {cmd};
   if (cmd === 'refresh_av' && !benchmark) return {cmd};
+  if (cmd === 'private_end' && !benchmark) return {cmd};
+  if (cmd === 'download_folder' && !benchmark && ['pick', 'reset'].includes(action)) return {cmd, action};
   if (!benchmark && cmd === 'extensions') {
     if (action === 'list') return {cmd, action};
     if (action === 'install' && text(message.input,8192)) return {cmd, action, input:message.input};
@@ -58,9 +61,12 @@ function command(message, benchmark = null) {
   if (!isId(tab)) return null;
   if (cmd === 'load') {
     const url = webURL(message.url, benchmark);
-    return url && {cmd, tab, url};
+    return url && {cmd, tab, url, ...(message.private === true && !benchmark ? {private:true} : {})};
   }
   if (tabCommands.has(cmd)) return {cmd, tab};
+  if (cmd === 'find' && text(message.text, 256) && message.text)
+    return {cmd, tab, text: message.text, forward: message.forward !== false, next: message.next === true};
+  if (cmd === 'find_stop') return {cmd, tab, keep: message.keep === true};
   if (!isId(id)) return null;
   if (requests.has(cmd)) return {cmd, tab, id};
   if (cmd === 'select_post' && text(message.url, 4096)) return {cmd, tab, id, url: message.url};

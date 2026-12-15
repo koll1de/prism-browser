@@ -12,12 +12,33 @@ function capabilities(state, params, preview) {
     frame:state.frame===true && !native?.inError,
     save:!!url && state.download===true && !state.live && native?.canSave!==false &&
       !/\.(m3u8?|mpd)$/i.test(new URL(url).pathname),
-    pip:state.pip===true || (state.canPip===true && native?.canShowPictureInPicture!==false)};
+    pip:state.pip===true || (state.canPip===true && native?.canShowPictureInPicture!==false),
+    step:state.step===true && !state.live && native?.inError!==true};
+}
+
+// 75.4 seconds reads 1:15.4, so a section can be set to the tenth.
+function clock(seconds) {
+  const tenths = Math.round(Math.max(0, Number(seconds) || 0) * 10);
+  const whole = Math.floor(tenths / 10);
+  const h = Math.floor(whole / 3600), m = Math.floor(whole / 60) % 60;
+  const sec = String(whole % 60).padStart(2, '0') + '.' + (tenths % 10);
+  return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + sec;
 }
 
 function videoItems(state, available, preview, choose) {
   const item = (id,label,enabled,checked) => ({id,label,enabled,click:()=>choose(id),
     ...(checked===undefined ? {} : {type:'checkbox',checked:checked===true})});
+  const range = state.section;
+  const steps = available.step ? [
+    {type:'separator'},
+    item('frameBack','Previous frame',true),
+    item('frameNext','Next frame',true),
+    item('loopStart','Loop from ' + clock(state.time),true),
+    ...(range?.end != null || (range && state.time > range.start) ?
+      [item('loopEnd','Loop until ' + clock(state.time),!range || state.time > range.start)] : []),
+    ...(range ? [item('loopClear','Clear loop ' + clock(range.start) + ' to ' +
+      (range.end == null ? 'end' : clock(range.end)),true)] : []),
+  ] : [];
   return [
     item('loop','Loop',available.loop,state.loop),
     item('controls','Show all controls',available.controls,state.controls),
@@ -27,7 +48,8 @@ function videoItems(state, available, preview, choose) {
     item('save','Save video as…',available.save),
     item('copyFrame','Copy video frame',available.frame),
     item('copy','Copy video address',!!available.url),
-    item('pip',state.pip ? 'Exit picture in picture' : 'Picture in picture',available.pip),
+    item('pip',state.pip ? 'Exit picture in picture' : 'Picture in picture (stays on top)',available.pip),
+    ...steps,
     ...(!preview ? [{type:'separator'},item('block','Block elements',true),item('inspect','Inspect',true)] : [])
   ];
 }
@@ -49,7 +71,7 @@ function saveOptions(url, directory) {
 // Only the native menu owns privileged actions. The top document uses the
 // existing isolated media world. Embedded players use fixed DOM-only code
 // in the frame that Chromium identified, with no preload or website IPC.
-function installVideoMenu({wc,win,view,active,preview=false,open,notify,Menu,clipboard,dialog,app,saveAs,pageMenu}) {
+function installVideoMenu({wc,win,view,active,preview=false,open,notify,Menu,clipboard,dialog,app,saveAs,pageMenu,folder}) {
   const setup = '('+listenForVideo.toString()+')('+preview+')';
   let ticket=0, navigation=0, popup, fallback;
   function cancel() {
@@ -101,7 +123,7 @@ function installVideoMenu({wc,win,view,active,preview=false,open,notify,Menu,cli
       const url = frameOnly ? null : available.url.split('#')[0];
       if (frameOnly && !await check('pause')) return false;
       try {
-        const options=saveOptions(url,app.getPath('downloads'));
+        const options=saveOptions(url,folder?.() || app.getPath('downloads'));
         const {canceled,filePath}=await dialog.showSaveDialog(win,options);
         if (canceled) return true;
         if (!current() || !videoDestination(filePath,frameOnly,!!url && !movieType(url))) return false;
@@ -179,4 +201,4 @@ function installVideoMenu({wc,win,view,active,preview=false,open,notify,Menu,cli
   });
   return {cancel};
 }
-module.exports={installVideoMenu,capabilities,videoItems,saveOptions};
+module.exports={installVideoMenu,capabilities,videoItems,saveOptions,clock};

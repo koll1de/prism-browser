@@ -27,7 +27,8 @@ async function evaluate(wc, code) {
 }
 
 function createViews({ win, BrowserWindow, WebContentsView, session, playerSession, videoMenu, soundCloud, send, emit, online, benchmark, probes,
-    pageMenu = null, external = null, leave = null }) {
+    pageMenu = null, external = null, leave = null, insecure = null,
+    privateSession = null }) {
   const tabs = new Map(), byContents = new Map();
   let selected = 0, visible = false, modal = false, rect;
   const allowed = value => webURL(value, benchmark);
@@ -83,9 +84,10 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     if (modal || input.type!=='keyDown' || !input.control ||
         input.alt || input.isComposing || input.meta) return false;
     const key = input.key.toLowerCase();
-    const action = key === 'tab' ? (input.shift ? 'previous_tab' : 'next_tab') :
+    const shifted = input.shift && key === 'n' && privateSession ? 'private_tab' : null;
+    const action = shifted || (key === 'tab' ? (input.shift ? 'previous_tab' : 'next_tab') :
       input.shift ? (key === 't' ? 'restore_tab' : null) :
-      ({t:'new_tab',w:'close_tab',l:'focus_address'})[key];
+      ({t:'new_tab',w:'close_tab',l:'focus_address',f:'find'})[key]);
     if (!action) return false;
     event.preventDefault();
     if (input.isAutoRepeat && key !== 'tab') return true;
@@ -164,15 +166,19 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     if (!t.wc.isDestroyed()) t.wc.close({waitForBeforeUnload:false});
     if (closedByPage) emit({evt:'tabClosed', tab:t.tab});
   }
-  function create(tab, url) {
+  // A private tab uses an in-memory session. Its cookies, storage and cache
+  // never reach the disk and are wiped when the last private tab closes.
+  function create(tab, url, isPrivate = false) {
+    const own = isPrivate && privateSession ? privateSession : session;
     // Inspect is available only for the sandboxed site, never the trusted
     // shell, Home player, extensions or sign-in windows.
     // Sites may show their own alert/confirm dialogs (e.g. "Leave page?").
     // plugins: Chromium's PDF viewer, so a PDF link shows the PDF in the tab.
-    const view = new WebContentsView({webPreferences: {...webPreferences, session,devTools:!!videoMenu,
+    const view = new WebContentsView({webPreferences: {...webPreferences, session:own,devTools:!!videoMenu,
       disableDialogs:false, plugins:true}});
     const wc = view.webContents;
-    const t = {tab, view, wc, id: wc.id, epoch:0, generation:0, url, idleAllowed:true, ok:false, playback:playback(wc)};
+    const t = {tab, view, wc, id: wc.id, epoch:0, generation:0, url, idleAllowed:true, ok:false, playback:playback(wc),
+      private:own !== session};
     t.style = pageStyle(view);
     tabs.set(tab, t);
     byContents.set(wc.id, t);
@@ -199,7 +205,7 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     const openTab = (url, foreground = true) => {
       if (!active(t) || !allowed(url)) return;
       if (foreground) leaveFull();
-      emit({evt:'popup',url,foreground});
+      emit({evt:'popup',url,foreground,...(t.private ? {private:true} : {})});
     };
     if (videoMenu) t.menu=installVideoMenu({...videoMenu,wc,win,view,active:()=>active(t) && !t.pendingURL,
       open:url => openTab(url),
@@ -234,6 +240,7 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     wc.setWindowOpenHandler(details => popups.open(t,details));
     wc.on('did-start-navigation', (event, url, inPage, main) => {
       if (!live(t) || !(event.isMainFrame ?? main) || (event.isSameDocument ?? inPage)) return;
+      insecure?.start(wc.id);
       t.cloud?.stop();
       popups.revoke(t);
       t.generation++;
@@ -249,6 +256,17 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
       t.ok = code === 200;
       documentChanged(t, url);
       state(t);
+    });
+    // The https:// attempt for an http:// address failed. Ask before the
+    // unencrypted page opens.
+    wc.on('did-fail-load', (_event, code, _text, _url, main) => {
+      if (!main || code === -3 || !live(t) || !insecure) return;
+      insecure.failed(wc.id).then(plain => {
+        if (plain && live(t) && allowed(plain)) wc.loadURL(plain).catch(() => state(t));
+      }).catch(() => {});
+    });
+    wc.on('found-in-page', (_event, result) => {
+      if (live(t) && result?.finalUpdate) emit({evt:'found', tab, at:result.activeMatchOrdinal, of:result.matches});
     });
     wc.on('did-navigate-in-page', (_, url, main) => {
       if (!live(t) || !main || url === t.url) return;
@@ -376,7 +394,9 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     if (cmd === 'load') {
       const url = allowed(msg.url);
       if (!url) return;
-      const t = tabs.get(tab) || create(tab, url);
+      const t = tabs.get(tab) || create(tab, url, msg.private === true);
+      // A tab never changes between private and normal.
+      if (t.private !== (msg.private === true && !!privateSession)) return;
       t.cloud?.stop();
       documentChanged(t, url);
       t.pendingURL = url;
@@ -394,6 +414,10 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
     } else if (cmd==='soundcloud_checks') {
       // The shield panel's "Retry SoundCloud sign-in" button.
       if (!benchmark && active(t) && !t.pendingURL && soundCloudPage(t.url)) t.wc.reloadIgnoringCache();
+    } else if (cmd === 'find') {
+      if (active(t) && !t.pendingURL) t.wc.findInPage(msg.text, {forward:msg.forward, findNext:msg.next});
+    } else if (cmd === 'find_stop') {
+      t.wc.stopFindInPage(msg.keep ? 'keepSelection' : 'clearSelection');
     } else if (cmd === 'probe_media' || cmd === 'probe_idle') {
       probe(t, msg).catch(() => {});
     } else if (['stop','back','forward'].includes(cmd)) navigate(t, cmd);
@@ -407,6 +431,11 @@ function createViews({ win, BrowserWindow, WebContentsView, session, playerSessi
   }
   return {
     handle, toggleFull, getSource,
+    // The page a tab shows, for actions the shell asks about that tab.
+    page(tab) {
+      const t = tabs.get(tab);
+      return live(t) && !t.pendingURL ? {url:t.url, private:t.private, reload:() => t.wc.reloadIgnoringCache()} : null;
+    },
     requestSource(id) {
       const t = byContents.get(id);
       if (!live(t)) return popups.source(id);

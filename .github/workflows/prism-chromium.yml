@@ -4,7 +4,7 @@ name: Prism Chromium (Windows)
 # This workflow never selects the large CEF source builder.
 on:
   push:
-    branches: ['prism-playback-fix']
+    branches: ['main']
   workflow_dispatch:
 
 permissions:

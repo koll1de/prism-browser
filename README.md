@@ -1,10 +1,14 @@
 # Prism
 
-A private web browser. Chromium draws the pages, the core is written in Rust, and the interface is the Prism design in `ui/prism.html`.
+Prism is a privacy browser for Windows. It blocks ads and trackers, and it encrypts DNS lookups through Quad9. Before you can open a download, Prism scans it with Microsoft Defender or ClamAV.
 
-Prism adds no analytics, accounts, crash uploads or telemetry of its own. This is a source review statement. Network behavior still depends on Chromium, Windows, the sites you visit and optional tools. See the network notes below.
+Chromium renders the pages while a Rust program beside it checks requests against the EasyList, uBlock Origin and malware-filter lists and handles downloads.
 
-## What works in this first version
+Prism collects no data about you. I left analytics and crash reporting out of the code, and you can read the source to check. I list the hosts Prism contacts by itself in the table under "Expected network activity". Chromium, Windows and the sites you visit make their own connections.
+
+Of the two builds in this repository, I run the Electron one in [`tools/chromium`](tools/chromium/README.md) as my own browser, so start there.
+
+## What works in the first version (CEF)
 
 - A new profile opens one Home tab with no bookmarks. Use the star to add one. Existing personal bookmarks are preserved.
 - Real websites load in tabs. Back, forward, reload and stop all work, and pop-ups open as tabs.

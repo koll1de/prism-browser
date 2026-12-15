@@ -3,7 +3,15 @@ const {webURL} = require('./policy.cjs');
 
 // The normal right-click menu for web pages: links, selected text, text
 // fields, images and the page itself. Videos keep their own menu.
-function pageMenuItems({params, canBack, canForward, openTab, navigate, wc, clipboard, search}) {
+// Chromium's EyeDropper samples any pixel on screen, not only the page.
+// It runs in an isolated world, so the page never sees the picked colour.
+async function pickColor(wc) {
+  const code = 'typeof EyeDropper === "function" ? new EyeDropper().open().then(r => r.sRGBHex, () => "") : null';
+  const hex = await wc.executeJavaScriptInIsolatedWorld(1002, [{code}], true);
+  return typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex.toLowerCase() : hex === null ? null : '';
+}
+
+function pageMenuItems({params, canBack, canForward, openTab, navigate, wc, clipboard, search, notify}) {
   const items = [];
   const link = webURL(params.linkURL || '');
   const image = params.mediaType === 'image' ? webURL(params.srcURL || '') : null;
@@ -43,6 +51,13 @@ function pageMenuItems({params, canBack, canForward, openTab, navigate, wc, clip
     items.push({label:'Reload', click:() => navigate('reload')});
     items.push({label:'Print…', click:() => navigate('print')});
   }
+  if (notify) {
+    sep();
+    items.push({label:'Pick a colour', click:() => pickColor(wc).then(hex => {
+      if (hex) { clipboard.writeText(hex); notify(hex + ' copied'); }
+      else if (hex === null) notify('The colour picker is not available in this version.');
+    }, () => notify('Could not pick a colour.'))});
+  }
   sep();
   items.push({label:'Inspect', click:() => {
     if (!wc.isDevToolsOpened()) wc.openDevTools({mode:'detach'});
@@ -51,12 +66,12 @@ function pageMenuItems({params, canBack, canForward, openTab, navigate, wc, clip
   return items;
 }
 
-function createPageMenu({Menu, clipboard}) {
+function createPageMenu({Menu, clipboard, notify = null}) {
   let open = null;
   return function show({wc, win, view, params, openTab, navigate}) {
     if (wc.isDestroyed() || win.isDestroyed()) return;
     const h = wc.navigationHistory;
-    const items = pageMenuItems({params, wc, clipboard, openTab, navigate,
+    const items = pageMenuItems({params, wc, clipboard, openTab, navigate, notify,
       canBack:h.canGoBack(), canForward:h.canGoForward(),
       search:text => webURL('https://duckduckgo.com/?q=' + encodeURIComponent(text.slice(0, 500)))});
     if (!items.length) return;
@@ -68,4 +83,4 @@ function createPageMenu({Menu, clipboard}) {
   };
 }
 
-module.exports = {createPageMenu, pageMenuItems};
+module.exports = {createPageMenu, pageMenuItems, pickColor};

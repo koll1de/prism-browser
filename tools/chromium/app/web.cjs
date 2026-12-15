@@ -49,6 +49,19 @@ function webPermissions({session, dialog, win}) {
     waiting.set(key, question);
     return question;
   }
+  const NAMES = {media:'Camera or microphone', geolocation:'Location', notifications:'Notifications',
+    'clipboard-read':'Clipboard'};
+  // The answers given for one site, for the shield panel.
+  function list(address) {
+    const origin = originOf(address);
+    return !origin ? [] : [...answers].filter(([key]) => key.startsWith(origin + ' '))
+      .map(([key, allowed]) => ({name:NAMES[key.slice(origin.length + 1)] || 'Other', allowed}));
+  }
+  // Forget the answers, so the site has to ask again.
+  function reset(address) {
+    const origin = originOf(address);
+    if (origin) for (const key of [...answers.keys()]) if (key.startsWith(origin + ' ')) answers.delete(key);
+  }
   session.setPermissionRequestHandler((wc, permission, callback, details) => {
     if (ALWAYS.has(permission)) return callback(true);
     const origin = originOf(details?.requestingUrl || wc?.getURL?.());
@@ -65,6 +78,7 @@ function webPermissions({session, dialog, win}) {
   session.setDevicePermissionHandler(() => false);
   // Screen sharing needs a source picker, which Prism does not have yet.
   session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+  return {list, reset, clear:() => answers.clear()};
 }
 
 // Links that open another app. Only these well-known kinds are offered,

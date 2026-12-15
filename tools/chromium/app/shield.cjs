@@ -1,5 +1,6 @@
 'use strict';
 const { pdfViewer } = require('./policy.cjs');
+const { stripTracking, upgrade } = require('./links.cjs');
 const { privacyBlock, siteCheck } = require('./privacy.cjs');
 
 // This hook belongs only to the session for remote tabs. The trusted shell
@@ -67,7 +68,7 @@ async function updateList(file, fetchList, send, signal) {
 }
 
 function installShield({ session, send, emit, getSource, online, benchmark, fetchList = globalThis.fetch,
-    allowExtension = () => false }) {
+    allowExtension = () => false, extraSessions = [] }) {
   const benchmarkOrigin = benchmark && new URL(benchmark).origin;
   const pending = new Map();
   // Sites where the user switched the extra lists off. Mirrors the Rust set
@@ -78,6 +79,23 @@ function installShield({ session, send, emit, getSource, online, benchmark, fetc
     return u && ['http:','https:'].includes(u.protocol) ?
       u.hostname.toLowerCase().replace(/\.+$/,'').replace(/^www\./,'') : '';
   };
+  // HTTPS first. A page asked for over http:// is tried over https://. If
+  // that fails, views asks the user before the plain address is used.
+  const plainHosts = new Set(), upgrades = new Map();
+  function tidy(url, view) {
+    const secure = !plainHosts.has(url.hostname) && upgrade(url);
+    const target = secure ? new URL(secure) : url;
+    const clean = !allowedSites.has(siteKey(target.href)) && stripTracking(target);
+    if (secure) upgrades.set(view, url.href);
+    return clean || secure || null;
+  }
+  // The http:// address behind this view's failed https:// attempt.
+  const plainAddress = view => upgrades.get(view) || null;
+  const settled = view => { upgrades.delete(view); };
+  function allowPlain(address) {
+    const u = URL.parse(address || '');
+    if (u?.protocol === 'http:') plainHosts.add(u.hostname);
+  }
   function allow(hostName, on) {
     const key = String(hostName || '').toLowerCase().replace(/^www\./,'');
     if (!key || key.length > 253) return;
@@ -115,7 +133,9 @@ function installShield({ session, send, emit, getSource, online, benchmark, fetc
     }
   }
 
-  session.webRequest.onBeforeRequest((details, callback) => {
+  // Private tabs use a second session. The same checks cover both.
+  const hook = handler => { for (const s of [session, ...extraSessions]) s.webRequest.onBeforeRequest(handler); };
+  hook((details, callback) => {
     const deny = () => callback({ cancel: true });
     if (!active()) return deny();
     const url = URL.parse(details.url);
@@ -136,6 +156,11 @@ function installShield({ session, send, emit, getSource, online, benchmark, fetc
     }
     if (!['http:', 'https:'].includes(url.protocol) &&
         !(kind === 'websocket' && ['ws:', 'wss:'].includes(url.protocol))) return deny();
+    // Pages the user opens: prefer HTTPS and drop tracking parameters.
+    if (details.resourceType === 'mainFrame' && details.method === 'GET' && !benchmarkOrigin) {
+      const next = tidy(url, details.webContentsId);
+      if (next) return callback({ redirectURL: next });
+    }
     const request = {url,kind,method:details.method};
     if (!getSource(details.webContentsId, request)) {
       // No tab owns this request: a service worker, a worker or another
@@ -229,7 +254,7 @@ function installShield({ session, send, emit, getSource, online, benchmark, fetc
         request.kind==='document') return callback({cancel:true});
     checkRequest(owner,request,request.url.href,callback);
   }
-  return { decision, lists, refreshLists, setOnline, close, playerRequest, allow };
+  return { decision, lists, refreshLists, setOnline, close, playerRequest, allow, plainAddress, settled, allowPlain };
 }
 
 module.exports = { installShield };

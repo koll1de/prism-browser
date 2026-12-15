@@ -23,6 +23,7 @@ const { shellResources } = require('./shell.cjs');
 const { installDownloads } = require('./downloads.cjs');
 const { installVideoMenu } = require('./video-menu.cjs');
 const { installShield } = require('./shield.cjs');
+const { forgetSite } = require('./forget.cjs');
 const { installPrivacyHeaders } = require('./privacy-headers.cjs');
 const { extensionManager } = require('./extensions.cjs');
 const { createPageMenu } = require('./page-menu.cjs');
@@ -104,9 +105,14 @@ function open() {
   const shellSession = session.fromPartition('persist:prism-shell');
   const pages = session.fromPartition('persist:prism-web');
   restrict(shellSession, true);
-  pages.setUserAgent(CHROME_UA);
-  pages.registerPreloadScript?.({type:'frame', id:'prism-page', filePath:path.join(__dirname,'page-preload.cjs')});
-  installPrivacyHeaders(pages);
+  // Private tabs: an in-memory session that never writes to the disk.
+  const privatePages = benchmark ? null : session.fromPartition('prism-private');
+  const webSessions = [pages, ...(privatePages ? [privatePages] : [])];
+  for (const s of webSessions) {
+    s.setUserAgent(CHROME_UA);
+    s.registerPreloadScript?.({type:'frame', id:'prism-page', filePath:path.join(__dirname,'page-preload.cjs')});
+    installPrivacyHeaders(s);
+  }
   // Only the trusted session registers this scheme. There is no file
   // navigation, navigation to the interface from a site, or shared preload.
   const resources = shellResources({session:shellSession, net, directory:__dirname});
@@ -173,26 +179,58 @@ function open() {
   const extensions = !benchmark && extensionManager({session:pages,root:path.join(profile,'Extensions'),
     directory,scanner:core.scanner,online,emit,confirm,openPopup});
   const videoMenu = !benchmark && {Menu,clipboard,dialog,app,
-    notify:message=>emit({evt:'videoNote',message}),saveAs:args=>downloads.saveAs(args)};
+    notify:message=>emit({evt:'videoNote',message}),saveAs:args=>downloads.saveAs(args),
+    folder:()=>downloads.folder()};
   const soundCloud = !benchmark && process.platform==='win32' && createSoundCloudOutput({
     win, directory, notify:videoMenu.notify,
     scale:()=>screen.getDisplayMatching(win.getBounds()).scaleFactor,
     request:(owner,request,callback)=>shield.playerRequest(owner,request,callback),
   });
   if (benchmark) restrict(pages, false);
-  else webPermissions({session:pages, dialog, win});
+  const permissions = benchmark ? null : webPermissions({session:pages, dialog, win});
+  const privatePermissions = privatePages && webPermissions({session:privatePages, dialog, win});
+  const permissionsOf = page => page?.private ? privatePermissions : permissions;
+  const siteInfo = tab => {
+    const page = views.page(tab);
+    emit({evt:'site', tab, permissions:permissionsOf(page)?.list(page?.url) || []});
+  };
+  // The last private tab closed. Nothing from it may stay behind.
+  async function endPrivate() {
+    if (!privatePages) return;
+    privatePermissions.clear();
+    await Promise.allSettled([privatePages.clearStorageData(), privatePages.clearCache(),
+      privatePages.clearAuthCache(), privatePages.closeAllConnections()]);
+  }
+  // HTTPS first: the shield tried https:// for an http:// address and the
+  // load failed. The plain page opens only after the user agrees.
+  const insecure = benchmark ? null : {
+    start:id => shield.settled(id),
+    async failed(id) {
+      const plain = shield.plainAddress(id);
+      shield.settled(id);
+      if (!plain || win.isDestroyed()) return null;
+      const {response} = await dialog.showMessageBox(win, {
+        type:'warning', title:'Prism', noLink:true, defaultId:0, cancelId:0,
+        message:new URL(plain).host + ' has no secure connection',
+        detail:'Prism tried https:// and it failed. Over http://, other people on your network can read and change what you see on this site.',
+        buttons:['Cancel', 'Open anyway']});
+      if (response !== 1) return null;
+      shield.allowPlain(plain);
+      return plain;
+    },
+  };
   const views = createViews({win, BrowserWindow, WebContentsView, session:pages, videoMenu, soundCloud,
-    pageMenu:videoMenu ? createPageMenu({Menu, clipboard}) : null,
+    pageMenu:videoMenu ? createPageMenu({Menu, clipboard, notify:message => emit({evt:'note', message})}) : null,
     external:benchmark ? null : externalLinks({dialog, win, open:url => desktop.openExternal(url)}),
     leave:benchmark ? null : t => !win.isDestroyed() && dialog.showMessageBoxSync(win, {
       type:'question', title:'Prism', noLink:true, defaultId:1, cancelId:1,
       message:'Leave this page?', detail:'Changes you made on ' + (URL.parse(t.wc.getURL())?.host || 'this site') + ' may not be saved.',
       buttons:['Leave', 'Stay']}) === 0,
-    playerSession:session.fromPartition('prism-now-playing'), send, emit, online, benchmark, probes});
+    insecure, privateSession:privatePages, playerSession:session.fromPartition('prism-now-playing'), send, emit, online, benchmark, probes});
   const options = {session:pages, send, emit, online, benchmark, getSource:views.getSource};
   // Start rejecting unsolicited shell downloads before the first navigation.
-  const downloads = installDownloads({...options,shell});
-  const shield = installShield({...options,
+  const downloads = installDownloads({...options,shell,extraSessions:webSessions.slice(1)});
+  const shield = installShield({...options,extraSessions:webSessions.slice(1),
     getSource:id=>typeof id==='symbol' ? soundCloud.source(id) : views.requestSource(id),
     allowExtension:extensions.allowExtension});
   if (videoMenu) installVideoMenu({...videoMenu,wc:shell,win,preview:true,active:online});
@@ -207,8 +245,10 @@ function open() {
     views.close();
     send({cmd:'vpn', on:false});
     // Stop subresources and service workers as well as visible views.
-    pages.enableNetworkEmulation({offline:true});
-    pages.closeAllConnections().catch(() => {});
+    for (const s of webSessions) {
+      s.enableNetworkEmulation({offline:true});
+      s.closeAllConnections().catch(() => {});
+    }
   }
 
   ipcMain.on('prism:ui', (event, raw) => {
@@ -231,7 +271,7 @@ function open() {
     if (msg.cmd === 'vpn') {
       if (connected === msg.on) return;
       if (!msg.on) return pause();
-      pages.disableNetworkEmulation();
+      for (const s of webSessions) s.disableNetworkEmulation();
       connected = true;
       send(msg);
       shield.setOnline(true);
@@ -260,6 +300,42 @@ function open() {
         shield.allow(msg.host, msg.allow);
         send(msg);
         break;
+      case 'download_folder':
+        if (msg.action === 'reset') emit({evt:'folder', path:downloads.setFolder(null)});
+        else if (!win.isDestroyed()) dialog.showOpenDialog(win, {title:'Save downloads to', properties:['openDirectory', 'createDirectory'],
+          defaultPath:downloads.folder() || app.getPath('downloads')}).then(({canceled, filePaths}) => {
+          if (!canceled && filePaths[0]) emit({evt:'folder', path:downloads.setFolder(path.win32.normalize(filePaths[0]))});
+        }).catch(() => {});
+        break;
+      case 'private_end':
+        endPrivate().catch(() => {});
+        break;
+      case 'site_info':
+        siteInfo(msg.tab);
+        break;
+      case 'reset_permissions':
+        permissionsOf(views.page(msg.tab))?.reset(views.page(msg.tab)?.url);
+        siteInfo(msg.tab);
+        break;
+      case 'forget': {
+        const page = views.page(msg.tab);
+        const host = URL.parse(page?.url || '')?.host;
+        if (!host || !permissions || win.isDestroyed()) break;
+        dialog.showMessageBox(win, {
+          type:'question', title:'Prism', noLink:true, defaultId:1, cancelId:1,
+          message:'Forget ' + host + '?',
+          detail:'Prism deletes the cookies and stored data of this site. You are signed out there. Bookmarks and history stay.',
+          buttons:['Forget', 'Cancel'],
+        }).then(async ({response}) => {
+          if (response !== 0) return;
+          await forgetSite(page.private ? privatePages : pages, page.url);
+          permissionsOf(page)?.reset(page.url);
+          const now = views.page(msg.tab);
+          if (now?.url === page.url) now.reload();
+          emit({evt:'note', message:host + ' forgotten'});
+        }).catch(() => {});
+        break;
+      }
       case 'cancel_video': case 'open_download':
         send(msg);
         break;

@@ -66,7 +66,8 @@ function popupManager({BrowserWindow,win,session,active,emit,benchmark,leaveFull
     const separateTab = disposition === 'foreground-tab' &&
       (!sized || /(?:^|,)\s*(?:noopener|noreferrer)(?:=yes|=1)?\s*(?:,|$)/i.test(features || ''));
     if (link && !postBody && (click.tab || disposition === 'background-tab' || separateTab || !secure(link))) {
-      emit({evt:'popup',url:link,foreground:disposition !== 'background-tab' && !click.tab});
+      emit({evt:'popup',url:link,foreground:disposition !== 'background-tab' && !click.tab,
+        ...(t.private ? {private:true} : {})});
       return deny;
     }
     if ((!blank && !secure(link)) || !BrowserWindow || (parent && parent.parent)) return deny;
@@ -79,7 +80,8 @@ function popupManager({BrowserWindow,win,session,active,emit,benchmark,leaveFull
     leaveFull();
     const fixed = {parent:parent?.child || win, title:'Prism', frame:true, show:false, width:540,height:720,
       minWidth:320,minHeight:360,autoHideMenuBar:true,fullscreen:false,fullscreenable:false,
-      alwaysOnTop:false,transparent:false,webPreferences:{...webPreferences,session,disableDialogs:false}};
+      alwaysOnTop:false,transparent:false,
+      webPreferences:{...webPreferences,session:t.private ? t.wc.session : session,disableDialogs:false}};
     return {
       action:'allow',outlivesOpener:false,overrideBrowserWindowOptions:fixed,
       createWindow(options) {

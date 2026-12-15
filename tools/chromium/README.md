@@ -4,7 +4,7 @@ This experimental Windows x64 build uses Prism’s interface and Rust filtering,
 
 ## Get the test build
 
-1. A push to `prism-playback-fix` runs **Prism Chromium (Windows)** on standard GitHub-hosted runners. The job builds the Rust companion and verifies the upstream Electron download against a pinned SHA-256 and the official release manifest. No full Chromium checkout is required.
+1. A push to `main` runs **Prism Chromium (Windows)** on standard GitHub-hosted runners. The job builds the Rust companion and verifies the upstream Electron download against a pinned SHA-256 and the official release manifest. No full Chromium checkout is required.
 2. On the public branch, download **Prism-Chromium-kit-windows-x64** with the corresponding run number from the successful workflow. Use the artifact for your exact commit. Extract it into a new local directory.
 3. In the extracted directory, run `& '.\Prepare-Prism.ps1'` from Windows PowerShell. It downloads the official runtime, assembles the package and verifies every file against the build manifest. This requires internet access. If verification fails, discard the incomplete package.
 4. Open `Prism-Portable\prism.exe` beside the extracted directory. The script does not launch the browser or overwrite another installation.
@@ -23,7 +23,7 @@ Before switching installations, try these checks in the portable browser.
 
 ## Profile and limitations
 
-The test uses a separate profile under `%LOCALAPPDATA%\Prism Chromium`. It does not import cookies, passwords or bookmarks from the existing CEF installation. Both versions use the Windows Downloads folder. Sites requiring a protected media module, unusual codecs or restricted sign-in flows may behave differently. Camera, microphone, location, notifications and screen capture are disabled in this build.
+The test uses a separate profile under `%LOCALAPPDATA%\Prism Chromium`. It does not import cookies, passwords or bookmarks from the existing CEF installation. Both versions use the Windows Downloads folder. Sites requiring a protected media module, unusual codecs or restricted sign-in flows may behave differently. Camera, microphone, location and notifications ask once per site. Screen capture is disabled in this build.
 
 Only the packaged interface has an IPC bridge. Sandboxed web views use context isolation and a separate session without Node integration or shell access. The Rust helper receives messages over anonymous pipes. It handles filter decisions, validated post selections and file staging.
 
@@ -39,6 +39,15 @@ DNS lookups go to Quad9 over HTTPS, so the router and internet provider can't re
 - PDF links open in Chromium's PDF viewer inside the tab. Ctrl+P prints the page.
 - A page with unsaved changes asks "Leave this page?" before a reload, a link or a new address replaces it.
 - The back and forward buttons on a mouse work.
+- Ctrl+F turns the address bar into a search of the open page. Enter goes to the next match, Shift+Enter to the previous one, Escape closes it.
+- Open tabs come back after a restart. Prism stores their addresses on this device, never page contents. Switch it off under Memory saver.
+- Pages open over HTTPS. When a site has no working https:// version, Prism asks before it opens the http:// page. Local addresses such as routers, printers and `localhost` are left alone.
+- Prism removes tracking parameters such as `utm_source`, `fbclid` and `gclid` from addresses you open, and YouTube's and Spotify's `si` share IDs. A site with blocking switched off keeps them.
+- **New private tab** (menu, or Ctrl+Shift+N) opens a tab with its own in-memory session. Its cookies, site storage and cache never reach the disk, it stays out of history, tab restore and Reopen closed tab, and links it opens are private too. When the last private tab closes, Prism wipes that session and the site permissions given in it. Downloads you save stay in your folder. Extensions don't run in private tabs.
+- Right-click a video for **Previous frame**, **Next frame** and an A-B loop: **Loop from** the current time, **Loop until** a later time, **Clear loop**. Frame steps use the frame length measured while the video plays, or 1/30 s before that. **Picture in picture** keeps the video on top of other apps, such as an editor.
+- Right-click a page and choose **Pick a colour** to sample any pixel on screen. The hex value goes to the clipboard. The page never sees it.
+- The Downloads panel can send this session's downloads to another folder, for example a project folder. Prism forgets it when it closes. YouTube clips made with the Rust helper still go to Downloads.
+- The shield panel shows the camera, microphone, location and notification answers you gave the open site, with a button to reset them. **Forget this site** deletes its cookies and stored data and signs you out there.
 - A sign-in page cannot open the Windows passkey dialog on its own. Electron has no passkey autofill list, so pages are told that list is unavailable. A "Sign in with a passkey" button still opens the dialog.
 - Not supported by this engine: Widevine video and music (Netflix, Spotify, Disney+, Prime Video). Electron ships without it.
 - WebRTC calls use the default public network interface. Pages cannot read local network addresses.

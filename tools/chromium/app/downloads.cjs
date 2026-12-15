@@ -52,11 +52,14 @@ function validStage(path) {
     win32.normalize(path) === path;
 }
 
-function installDownloads({ session, send, emit, online, getSource, benchmark, shell }) {
+function installDownloads({ session, send, emit, online, getSource, benchmark, shell, extraSessions = [] }) {
   const slots = new Map(); // null until the matching reserved event
   const active = new Map();
   const starts = [];
   let next = 1, closed = false, enabled = !!online();
+  // A folder picked for this session. Ordinary downloads go there instead of
+  // Downloads until Prism closes or the user switches back.
+  let folder = null;
   const accepting = () => !closed && !benchmark && enabled && online();
   const finish = (id, ok) => send({ cmd: 'download_done', id, ok });
   let choice;
@@ -119,7 +122,8 @@ function installDownloads({ session, send, emit, online, getSource, benchmark, s
     while (accepting() && slots.size + active.size < 2 && next < 0x80000000) {
       const id = next++;
       slots.set(id, null);
-      if (!send({ cmd: 'reserve', id })) {
+      const sent = folder ? send({ cmd: 'reserve_video', id, directory: folder }) : send({ cmd: 'reserve', id });
+      if (!sent) {
         slots.delete(id);
         break;
       }
@@ -143,7 +147,7 @@ function installDownloads({ session, send, emit, online, getSource, benchmark, s
       return;
     }
     if (slots.get(id) !== null) return;
-    if (validStage(path) && accepting()) {
+    if (validStage(path) && accepting() && (!folder || win32.dirname(win32.dirname(path)) === folder)) {
       slots.set(id, path);
     } else {
       slots.delete(id);
@@ -243,7 +247,7 @@ function installDownloads({ session, send, emit, online, getSource, benchmark, s
       }
     }
   }
-  session.on('will-download', begin);
+  for (const s of [session, ...extraSessions]) s.on('will-download', begin);
   // The trusted preview can produce a PNG only on an explicit Save frame.
   // No other shell download, including a wallpaper, has a reservation.
   shell?.session.on('will-download', (event,item,contents,frame) => {
@@ -260,8 +264,24 @@ function installDownloads({ session, send, emit, online, getSource, benchmark, s
     slots.clear();
   }
 
+  // Unused reservations point at the old folder. Release them and reserve
+  // again, so the very next download lands in the new one.
+  function setFolder(directory) {
+    const next = typeof directory === 'string' && /^[a-z]:\\/i.test(directory) &&
+      win32.normalize(directory) === directory ? directory : null;
+    if (next === folder) return folder;
+    folder = next;
+    for (const [id, path] of [...slots]) {
+      slots.delete(id);
+      if (path) finish(id, false);
+    }
+    refill();
+    return folder;
+  }
+
   refill();
-  return { reserved, saveAs, setOnline, close() { closed = true; setOnline(false); } };
+  return { reserved, saveAs, setOnline, setFolder, folder: () => folder,
+    close() { closed = true; setOnline(false); } };
 }
 
 module.exports = { installDownloads, movieExtension, movieType, videoDestination };
